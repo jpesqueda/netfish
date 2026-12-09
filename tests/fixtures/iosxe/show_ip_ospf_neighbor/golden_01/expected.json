@@ -1,0 +1,30 @@
+{
+  "interfaces": {
+    "GigabitEthernet1": {
+      "neighbors": {
+        "2.2.2.2": {
+          "priority": 1,
+          "state": "FULL/DR",
+          "dead_time": "00:00:36",
+          "address": "10.0.0.2"
+        },
+        "3.3.3.3": {
+          "priority": 1,
+          "state": "FULL/BDR",
+          "dead_time": "00:00:31",
+          "address": "10.0.0.3"
+        }
+      }
+    },
+    "GigabitEthernet2": {
+      "neighbors": {
+        "4.4.4.4": {
+          "priority": 0,
+          "state": "FULL/  -",
+          "dead_time": "00:00:39",
+          "address": "10.1.0.2"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "bgp_id": 65001,
+  "vrf": {
+    "default": {
+      "neighbor": {
+        "10.0.0.2": {
+          "address_family": {
+            "": {
+              "version": 4,
+              "as": 65002,
+              "msg_rcvd": 120,
+              "msg_sent": 118,
+              "tbl_ver": 12,
+              "input_queue": 0,
+              "output_queue": 0,
+              "up_down": "01:45:10",
+              "state_pfxrcd": "3",
+              "route_identifier": "1.1.1.1",
+              "local_as": 65001,
+              "bgp_table_version": 12,
+              "routing_table_version": 12
+            }
+          }
+        },
+        "10.0.0.3": {
+          "address_family": {
+            "": {
+              "version": 4,
+              "as": 65003,
+              "msg_rcvd": 0,
+              "msg_sent": 0,
+              "tbl_ver": 1,
+              "input_queue": 0,
+              "output_queue": 0,
+              "up_down": "never",
+              "state_pfxrcd": "Idle",
+              "route_identifier": "1.1.1.1",
+              "local_as": 65001,
+              "bgp_table_version": 12,
+              "routing_table_version": 12
+            }
+          }
+        },
+        "10.0.0.4": {
+          "address_family": {
+            "": {
+              "version": 4,
+              "as": 65004,
+              "msg_rcvd": 15,
+              "msg_sent": 14,
+              "tbl_ver": 12,
+              "input_queue": 0,
+              "output_queue": 0,
+              "up_down": "00:10:01",
+              "state_pfxrcd": "Idle (Admin)",
+              "route_identifier": "1.1.1.1",
+              "local_as": 65001,
+              "bgp_table_version": 12,
+              "routing_table_version": 12
+            }
+          }
+        }
+      }
+    }
+  }
+}

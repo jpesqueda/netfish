@@ -1,0 +1,30 @@
+{
+  "vrf": {
+    "default": {
+      "interfaces": {
+        "Ethernet1": {
+          "neighbors": {
+            "2.2.2.2": {
+              "instance": 1,
+              "priority": 1,
+              "state": "FULL/DR",
+              "dead_time": "00:00:35",
+              "address": "10.0.0.2"
+            }
+          }
+        },
+        "Ethernet2": {
+          "neighbors": {
+            "3.3.3.3": {
+              "instance": 1,
+              "priority": 0,
+              "state": "FULL",
+              "dead_time": "00:00:33",
+              "address": "10.1.0.2"
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -65,11 +65,9 @@ class Feature:
         for cmd in self.commands_for(self.os):
             try:
                 if outputs is not None:
-                    from ..engine import get_engine
-
                     if cmd not in outputs:
                         raise NetfishError(f"no se proporcionó salida para {cmd!r}")
-                    self.raw[cmd] = get_engine().parse(self.os, cmd, outputs[cmd])
+                    self.raw[cmd] = _parse_offline(self.os, cmd, outputs[cmd])
                 else:
                     assert self.device is not None
                     self.raw[cmd] = self.device.parse(cmd)
@@ -128,6 +126,21 @@ class Feature:
 
         after = other.info if isinstance(other, Feature) else other
         return diff(self.info, after, exclude=[*self.diff_exclude, *(exclude or [])])
+
+
+def _parse_offline(os: str, command: str, output: str) -> dict[str, Any]:
+    """Parser nativo y, si no hay, el de Genie (igual que ``Device.parse``)."""
+    from ..engine import get_engine
+    from ..exceptions import ParserNotFoundError
+
+    try:
+        return get_engine().parse(os, command, output)
+    except ParserNotFoundError:
+        from ..genie_compat import genie_available, genie_parse
+
+        if not genie_available():
+            raise
+        return genie_parse(os, command, output)
 
 
 _FEATURES: dict[str, type[Feature]] = {}

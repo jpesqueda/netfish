@@ -1,0 +1,6 @@
+
+IP access list MGMT-IN
+        10 permit tcp 10.0.0.0/24 any eq 22 
+        20 deny ip any any log 
+IP access list copp-system-p-acl-bgp
+        10 permit tcp any gt 1023 any eq bgp 

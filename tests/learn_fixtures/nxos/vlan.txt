@@ -1,0 +1,12 @@
+
+VLAN Name                             Status    Ports
+---- -------------------------------- --------- -------------------------------
+1    default                          active    Eth1/3, Eth1/4
+10   USERS                            active    Po10, Eth1/10
+20   VOICE                            suspend
+
+VLAN Type         Vlan-mode
+---- -----        ----------
+1    enet         CE
+10   enet         CE
+20   enet         CE

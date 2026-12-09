@@ -1,0 +1,12 @@
+
+Flags: * - Adjacencies learnt on non-active FHRP router
+       + - Adjacencies synced via CFSoE
+       # - Adjacencies Throttled for Glean
+       D - Static Adjacencies attached to down interface
+
+IP ARP Table for all contexts
+Total number of entries: 3
+Address         Age       MAC Address     Interface
+10.0.0.2        00:05:12  5254.00ab.cdef  Ethernet1/1     
+10.0.0.3        00:01:02  5254.0011.2233  Ethernet1/2     
+192.168.1.1     00:00:20  0050.5600.0001  mgmt0           

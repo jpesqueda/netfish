@@ -1,0 +1,42 @@
+{
+  "vrf": {
+    "default": {
+      "router_id": "10.0.0.10",
+      "local_as": 65010,
+      "neighbor": {
+        "10.0.0.2": {
+          "version": 4,
+          "remote_as": 65002,
+          "msg_rcvd": 120,
+          "msg_sent": 118,
+          "input_queue": 0,
+          "output_queue": 0,
+          "up_down": "01:45:10",
+          "state": "Estab",
+          "prefix_received": 3,
+          "prefix_accepted": 3
+        },
+        "10.0.0.5": {
+          "version": 4,
+          "remote_as": 65005,
+          "msg_rcvd": 0,
+          "msg_sent": 0,
+          "input_queue": 0,
+          "output_queue": 0,
+          "up_down": "00:05:00",
+          "state": "Active"
+        },
+        "10.0.0.6": {
+          "version": 4,
+          "remote_as": 65006,
+          "msg_rcvd": 10,
+          "msg_sent": 12,
+          "input_queue": 0,
+          "output_queue": 0,
+          "up_down": "00:01:00",
+          "state": "Idle(Admin)"
+        }
+      }
+    }
+  }
+}

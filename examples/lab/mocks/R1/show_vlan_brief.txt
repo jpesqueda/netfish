@@ -1,0 +1,10 @@
+
+VLAN Name                             Status    Ports
+---- -------------------------------- --------- -------------------------------
+1    default                          active    Gi1/0/1, Gi1/0/2, Gi1/0/3, Gi1/0/4
+                                                Gi1/0/5, Gi1/0/6
+10   USERS                            active    Gi1/0/10, Gi1/0/11
+20   VOICE                            active    
+30   MGMT                             act/lshut 
+1002 fddi-default                     act/unsup 
+1003 token-ring-default               act/unsup 
