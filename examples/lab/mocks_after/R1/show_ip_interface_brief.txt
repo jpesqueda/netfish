@@ -1,0 +1,8 @@
+Router#show ip interface brief
+Interface              IP-Address      OK? Method Status                Protocol
+GigabitEthernet1       10.0.0.1        YES NVRAM  up                    up
+GigabitEthernet2       unassigned      YES NVRAM  administratively down down
+GigabitEthernet3       192.168.10.254  YES manual up                    up  
+Loopback0              1.1.1.1         YES manual administratively down down
+Tunnel100              172.16.0.1      YES manual deleted               down
+Router#

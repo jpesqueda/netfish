@@ -1,0 +1,98 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "netfish"
+version = "0.1.0"
+description = "Framework de automatización y pruebas de red tipo pyATS/Genie, 100% nativo en Windows: testbed, conexiones, parsers, learn, diff y runner."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "jpesqueda" }]
+keywords = ["network", "automation", "parser", "cisco", "f5", "arista", "netdevops", "windows", "genie", "pyats", "testbed", "netmiko", "scrapli"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Telecommunications Industry",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: Microsoft :: Windows :: Windows 10",
+    "Operating System :: Microsoft :: Windows :: Windows 11",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Networking",
+    "Typing :: Typed",
+]
+dependencies = [
+    "pydantic>=2.5,<3",
+    "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+ttp = ["ttp>=0.9"]
+textfsm = ["textfsm>=1.1"]
+templates = ["ttp>=0.9", "textfsm>=1.1"]
+netmiko = ["netmiko>=4.3"]
+# scrapli >= 2026.10 trae binarios nativos sin wheel para Windows: se fija la rama pura.
+scrapli = ["scrapli[paramiko]>=2024.1.30,<2026.3"]
+keyring = ["keyring>=24"]
+nornir = ["nornir>=3.4", "nornir-netmiko>=1.0"]
+genie = ["genie.libs.parser>=24.1", "packaging>=23", "netaddr>=0.10", "xmltodict>=0.13"]
+all = ["netfish[templates,netmiko,scrapli,keyring,nornir,genie]"]
+dev = [
+    "netfish[templates]",
+    "pytest>=8",
+    "keyring>=24",
+    "pytest-cov>=5",
+    "ruff>=0.5",
+    "mypy>=1.10",
+    "build>=1.2",
+    "twine>=5",
+]
+
+[project.scripts]
+netfish = "netfish.cli:main"
+nf = "netfish.cli:main"
+
+[project.entry-points.pytest11]
+netfish = "netfish.pytest_plugin"
+
+# Plugins de terceros: un paquete externo puede declarar
+# [project.entry-points."netfish.parsers"]
+# mi_vendor = "mi_paquete.parsers"
+# y el ParserEngine lo descubrirá automáticamente.
+# Igual con features para learn(): grupo "netfish.features".
+
+[project.urls]
+Homepage = "https://github.com/jpesqueda/netfish"
+Issues = "https://github.com/jpesqueda/netfish/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+netfish = ["py.typed", "parsers/**/templates/*.ttp", "parsers/**/templates/*.textfsm"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["ttp.*", "textfsm.*", "netmiko.*", "nornir.*", "nornir_netmiko.*", "scrapli.*", "keyring.*", "genie.*", "yaml.*"]
+ignore_missing_imports = true

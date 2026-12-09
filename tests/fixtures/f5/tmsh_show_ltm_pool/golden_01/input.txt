@@ -1,0 +1,48 @@
+
+---------------------------------------------------------------------
+Ltm::Pool: pool_web
+---------------------------------------------------------------------
+Status
+  Availability : available
+  State        : enabled
+  Reason       : The pool is available
+  Monitor      : http
+  Minimum Active Members : 0
+  Current Active Members : 2
+  Available Members      : 2
+  Total Members          : 2
+  Total Requests         : 15.2K
+  Current Sessions       : 0
+
+Traffic                      ServerSide
+  Bits In                         10.2M
+  Bits Out                        50.1M
+  Packets In                      12.3K
+  Packets Out                     11.1K
+  Current Connections                 3
+  Maximum Connections                12
+  Total Connections                1.5K
+
+---------------------------------------------------------------------
+Ltm::Pool: pool_api
+---------------------------------------------------------------------
+Status
+  Availability : offline
+  State        : enabled
+  Reason       : The children pool member(s) are down
+  Monitor      : tcp_half_open
+  Minimum Active Members : 1
+  Current Active Members : 0
+  Available Members      : 0
+  Total Members          : 3
+  Total Requests         : 0
+  Current Sessions       : 0
+
+Traffic                      ServerSide
+  Bits In                             0
+  Bits Out                            0
+  Packets In                          0
+  Packets Out                         0
+  Current Connections                 0
+  Maximum Connections                 0
+  Total Connections                   0

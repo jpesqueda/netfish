@@ -1,0 +1,23 @@
+Cisco IOS XE Software, Version 17.03.04a
+Cisco IOS Software [Amsterdam], Virtual XE Software (X86_64_LINUX_IOSD-UNIVERSALK9-M), Version 17.3.4a, RELEASE SOFTWARE (fc3)
+Technical Support: http://www.cisco.com/techsupport
+Copyright (c) 1986-2021 by Cisco Systems, Inc.
+Compiled Tue 20-Jul-21 04:59 by mcpre
+
+ROM: IOS-XE ROMMON
+
+csr1000v-1 uptime is 1 week, 2 days, 3 hours, 4 minutes
+Uptime for this control processor is 1 week, 2 days, 3 hours, 6 minutes
+System returned to ROM by reload
+System image file is "bootflash:packages.conf"
+Last reload reason: reload
+
+cisco CSR1000V (VXE) processor (revision VXE) with 2071829K/3075K bytes of memory.
+Processor board ID 9ESGOBARV9D
+Router operating mode: Autonomous
+4 Gigabit Ethernet interfaces
+32768K bytes of non-volatile configuration memory.
+3978172K bytes of physical memory.
+6188032K bytes of virtual hard disk at bootflash:.
+
+Configuration register is 0x2102

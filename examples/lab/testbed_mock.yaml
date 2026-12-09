@@ -1,0 +1,27 @@
+# Testbed de laboratorio SIN red: los equipos responden con salidas grabadas.
+# Sirve para probar scripts en Windows antes de tocar equipos reales.
+#   netfish exec  -t examples\lab\testbed_mock.yaml -d R1 -c "show version" --parse
+#   netfish learn -t examples\lab\testbed_mock.yaml -f interface platform -o snap_antes
+testbed:
+  name: lab-mock
+
+devices:
+  R1:
+    os: iosxe
+    type: router
+    platform: csr1000v
+    connections:
+      cli:
+        protocol: mock
+        ip: 192.0.2.1
+        settings:
+          outputs_dir: mocks/R1        # relativo a este YAML
+  SW1:
+    os: eos
+    type: switch
+    connections:
+      cli:
+        protocol: mock
+        ip: 192.0.2.2
+        settings:
+          outputs_dir: mocks/SW1

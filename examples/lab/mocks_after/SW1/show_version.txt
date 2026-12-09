@@ -1,0 +1,13 @@
+Arista DCS-7050TX-64-R
+Hardware version:    01.11
+Serial number:       JPE14080458
+System MAC address:  001c.7381.8a60
+
+Software image version: 4.21.1F
+Architecture:           i386
+Internal build version: 4.21.1F-9887494.4211F
+Internal build ID:      1497e24b-a79b-48e7-a876-43061e109b92
+
+Uptime:                 4 weeks, 2 days, 5 hours and 2 minutes
+Total memory:           3818212 kB
+Free memory:            2510520 kB

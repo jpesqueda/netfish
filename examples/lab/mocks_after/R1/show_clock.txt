@@ -1,0 +1,2 @@
+csr1000v-1#show clock
+*10:15:02.123 UTC Mon Dec 7 2026

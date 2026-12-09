@@ -1,0 +1,46 @@
+{
+  "pool": {
+    "pool_web": {
+      "availability": "available",
+      "state": "enabled",
+      "reason": "The pool is available",
+      "monitor": "http",
+      "minimum_active_members": 0,
+      "current_active_members": 2,
+      "available_members": 2,
+      "total_members": 2,
+      "total_requests": 15200,
+      "current_sessions": 0,
+      "serverside": {
+        "bits_in": 10200000,
+        "bits_out": 50100000,
+        "packets_in": 12300,
+        "packets_out": 11100,
+        "current_connections": 3,
+        "maximum_connections": 12,
+        "total_connections": 1500
+      }
+    },
+    "pool_api": {
+      "availability": "offline",
+      "state": "enabled",
+      "reason": "The children pool member(s) are down",
+      "monitor": "tcp_half_open",
+      "minimum_active_members": 1,
+      "current_active_members": 0,
+      "available_members": 0,
+      "total_members": 3,
+      "total_requests": 0,
+      "current_sessions": 0,
+      "serverside": {
+        "bits_in": 0,
+        "bits_out": 0,
+        "packets_in": 0,
+        "packets_out": 0,
+        "current_connections": 0,
+        "maximum_connections": 0,
+        "total_connections": 0
+      }
+    }
+  }
+}

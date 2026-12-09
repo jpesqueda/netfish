@@ -1,0 +1,9 @@
+{
+  "interface": {
+    "GigabitEthernet1": {"ip_address": "10.0.0.1", "interface_is_ok": "YES", "method": "NVRAM", "status": "up", "protocol": "up"},
+    "GigabitEthernet2": {"ip_address": "unassigned", "interface_is_ok": "YES", "method": "NVRAM", "status": "administratively down", "protocol": "down"},
+    "GigabitEthernet3": {"ip_address": "192.168.10.254", "interface_is_ok": "YES", "method": "manual", "status": "up", "protocol": "down"},
+    "Loopback0": {"ip_address": "1.1.1.1", "interface_is_ok": "YES", "method": "manual", "status": "up", "protocol": "up"},
+    "Tunnel100": {"ip_address": "172.16.0.1", "interface_is_ok": "YES", "method": "manual", "status": "deleted", "protocol": "down"}
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "model": "DCS-7050TX-64-R",
+  "hardware_version": "01.11",
+  "serial_number": "JPE14080458",
+  "system_mac_address": "001c.7381.8a60",
+  "software_image_version": "4.21.1F",
+  "architecture": "i386",
+  "internal_build_version": "4.21.1F-9887494.4211F",
+  "internal_build_id": "1497e24b-a79b-48e7-a876-43061e109b92",
+  "uptime": "4 weeks, 2 days, 3 hours and 27 minutes",
+  "total_memory_kb": 3818212,
+  "free_memory_kb": 2510520
+}

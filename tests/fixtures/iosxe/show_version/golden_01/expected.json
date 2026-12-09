@@ -1,0 +1,21 @@
+{
+  "version": {
+    "os": "IOS-XE",
+    "xe_version": "17.03.04a",
+    "version": "17.3.4a",
+    "version_short": "17.3",
+    "platform": "Virtual XE",
+    "image_id": "X86_64_LINUX_IOSD-UNIVERSALK9-M",
+    "hostname": "csr1000v-1",
+    "uptime": "1 week, 2 days, 3 hours, 4 minutes",
+    "system_image": "bootflash:packages.conf",
+    "last_reload_reason": "reload",
+    "chassis": "CSR1000V",
+    "chassis_sn": "9ESGOBARV9D",
+    "processor_type": "VXE",
+    "main_mem": "2071829",
+    "rtr_type": "CSR1000V",
+    "curr_config_register": "0x2102",
+    "router_operating_mode": "Autonomous"
+  }
+}

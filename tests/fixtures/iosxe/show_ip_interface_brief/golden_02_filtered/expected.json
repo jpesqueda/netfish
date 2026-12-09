@@ -1,0 +1,5 @@
+{
+  "interface": {
+    "GigabitEthernet1": {"ip_address": "10.0.0.1", "interface_is_ok": "YES", "method": "NVRAM", "status": "up", "protocol": "up"}
+  }
+}

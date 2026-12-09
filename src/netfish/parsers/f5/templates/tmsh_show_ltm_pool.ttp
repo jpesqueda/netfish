@@ -1,0 +1,22 @@
+<template>
+<group name="pools*">
+Ltm::Pool: {{ name }}
+  Availability : {{ availability }}
+  State        : {{ state }}
+  Reason       : {{ reason | ORPHRASE }}
+  Monitor      : {{ monitor | ORPHRASE }}
+  Minimum Active Members : {{ minimum_active_members | to_int }}
+  Current Active Members : {{ current_active_members | to_int }}
+  Available Members      : {{ available_members | to_int }}
+  Total Members          : {{ total_members | to_int }}
+  Total Requests         : {{ total_requests }}
+  Current Sessions       : {{ current_sessions | to_int }}
+  Bits In                {{ bits_in }}
+  Bits Out               {{ bits_out }}
+  Packets In             {{ packets_in }}
+  Packets Out            {{ packets_out }}
+  Current Connections    {{ current_connections }}
+  Maximum Connections    {{ maximum_connections }}
+  Total Connections      {{ total_connections }}
+</group>
+</template>

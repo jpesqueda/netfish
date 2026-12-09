@@ -1,0 +1,9 @@
+{
+  "interface": {
+    "Ethernet1": {"ip_address": "10.1.1.1/31", "status": "up", "protocol": "up", "mtu": 1500},
+    "Ethernet2": {"ip_address": "10.1.1.3/31", "status": "up", "protocol": "down", "mtu": 1500},
+    "Loopback0": {"ip_address": "1.1.1.2/32", "status": "up", "protocol": "up", "mtu": 65535},
+    "Management1": {"ip_address": "192.168.0.10/24", "status": "up", "protocol": "up", "mtu": 1500},
+    "Vlan10": {"ip_address": "unassigned", "status": "admin down", "protocol": "down", "mtu": 1500}
+  }
+}

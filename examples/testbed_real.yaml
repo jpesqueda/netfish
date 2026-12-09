@@ -1,0 +1,53 @@
+# Plantilla de testbed para equipos reales. Las credenciales NUNCA van en
+# texto plano: se toman de variables de entorno o del Administrador de
+# credenciales de Windows (keyring).
+#
+#   PowerShell:
+#     $env:NET_USER = "admin"
+#     py -m keyring set winnet admin          # guarda la contraseña cifrada
+#     netfish exec -t testbed_real.yaml -d R1 -c "show ip interface brief" --parse
+testbed:
+  name: produccion
+  credentials:
+    default:
+      username: "%ENV{NET_USER}"
+      password: "%KEYRING{winnet:admin}"
+    enable:
+      password: "%ENV{NET_ENABLE:}"          # vacío si no existe
+  custom:
+    default_backend: netmiko                 # o scrapli
+
+devices:
+  R1:
+    os: iosxe
+    type: router
+    connections:
+      cli:
+        protocol: ssh
+        ip: 10.0.0.1
+        port: 22
+        settings:
+          conn_timeout: 15
+          fast_cli: false
+  SW-CORE:
+    alias: core
+    os: eos
+    type: switch
+    credentials:
+      default:
+        username: "%ENV{EOS_USER}"
+        password: "%ASK{}"                   # se pide por consola al conectar
+    connections:
+      cli:
+        protocol: ssh
+        ip: 10.0.0.2
+        backend: scrapli                     # transporte paramiko (nativo en Windows)
+  BIGIP-1:
+    os: f5
+    type: lb
+    connections:
+      cli:
+        protocol: ssh
+        ip: 10.0.0.10
+        settings:
+          device_type: f5_tmsh
