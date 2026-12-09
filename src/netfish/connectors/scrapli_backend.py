@@ -21,7 +21,9 @@ class ScrapliBackend(Backend):
         self._conn: Any = None
 
     def _params(self) -> dict[str, Any]:
-        settings = dict(self.settings)
+        from .netmiko_backend import _NETFISH_KEYS
+
+        settings = {k: v for k, v in self.settings.items() if k not in _NETFISH_KEYS}
         platform = settings.pop("platform", None) or OS_TO_SCRAPLI.get(self.os)
         if not platform:
             raise DeviceConnectionError(

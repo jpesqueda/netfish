@@ -8,15 +8,21 @@ from typing import Any
 from ..exceptions import DeviceConnectionError, NotConnectedError
 from .base import OS_TO_NETMIKO, Backend, register_backend
 
+#: Claves de netfish que no entiende ConnectHandler (``timeout`` sí es de Netmiko).
+_NETFISH_KEYS = {"console", "learn_hostname", "hostname", "login_timeout", "reload_timeout",
+                 "poll_interval", "init_exec_commands", "init_config_commands",
+                 "error_patterns", "save_config", "settle"}
+
 
 @register_backend("netmiko")
 class NetmikoBackend(Backend):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._conn: Any = None
+        self._session: Any = None
 
     def _params(self) -> dict[str, Any]:
-        settings = dict(self.settings)
+        settings = {k: v for k, v in self.settings.items() if k not in _NETFISH_KEYS}
         device_type = settings.pop("device_type", None) or OS_TO_NETMIKO.get(self.os)
         if not device_type:
             raise DeviceConnectionError(
@@ -56,6 +62,28 @@ class NetmikoBackend(Backend):
                 self._conn.disconnect()
             finally:
                 self._conn = None
+        self._session = None
+
+    def cli_session(self) -> Any:
+        """Sesión con estados encima del canal de Netmiko (diálogos, reload, enable).
+
+        Tras un reload la sesión vuelve a llamar a ``ConnectHandler``.
+        """
+        if self._session is None and self._conn is not None:
+            from ..session import CliSession, NetmikoChannel
+            from .native_backend import session_kwargs
+
+            def factory() -> NetmikoChannel:
+                if self._conn is None or not self._conn.is_alive():
+                    self.connect()
+                return NetmikoChannel(self._conn)
+
+            kwargs = {"init_exec_commands": [], **session_kwargs(self.settings)}
+            kwargs.pop("timeout", None)  # en Netmiko es el timeout de conexión
+            self._session = CliSession(factory, os=self.os, credentials=self.credentials,
+                                       name=self.device_name, logged_in=True, **kwargs)
+            self._session.connect()
+        return self._session
 
     @property
     def connected(self) -> bool:
