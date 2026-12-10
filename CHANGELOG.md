@@ -87,6 +87,18 @@ Phase 4: validation rules and expected changes.
   `--convergence-attempts`): collects again until the validation passes; every attempt and
   its validation are kept in `<CHANGE>/Convergence/<UTC timestamp>/`.
 
+Phase 5: reports.
+
+- `netfish report` (`--change` or `-s/--pre`, `-F json,html,xlsx,junit`, `--dest`,
+  `--title`, `--validation`) and `netfish post --report FORMATS`. Files in
+  `<CHANGE>/Reports/`; the exit code is the activity's.
+- `netfish.reports`: one report model, rendered as JSON, a self-contained HTML page (no
+  JavaScript or external resources, CSP, escaped values), Excel (new `excel` extra,
+  formula-injection safe) and JUnit XML. Secrets are masked in every format.
+- Validation JSON files record the PRE and POST snapshot IDs; a report only includes a
+  validation of the same POST snapshot.
+- `docs/reports.md`.
+
 ### Changed
 - Exit codes of `learn` and `diff` follow the table in `docs/exit-codes.md` (3 = collection
   failure, 4 = incomplete). `exec` and `run` are unchanged.
