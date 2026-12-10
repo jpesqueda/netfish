@@ -16,6 +16,10 @@ Nombre de archivo: el comando en minúsculas, espacios -> ``_``, caracteres
 no válidos en Windows (``|<>:"/\\?*``) -> ``_``. Ejemplo:
 ``show ip interface brief`` -> ``show_ip_interface_brief.txt``.
 
+Failure simulation (0.2.0) in ``settings``: ``fail_connect``, ``fail_auth``,
+``fail_timeout`` (connection stage) and ``timeout_commands: [cmd, ...]``.
+A command with no recorded output raises :class:`~netfish.exceptions.CommandError`.
+
 Se puede cambiar el estado entre llamadas con ``backend.load_dir(...)`` o
 ``backend.outputs[...] = ...`` (p.ej. para simular un antes/después).
 """
@@ -27,7 +31,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from ..exceptions import DeviceConnectionError, NotConnectedError
+from ..exceptions import (
+    AuthenticationError,
+    CommandError,
+    CommandTimeoutError,
+    ConnectionTimeoutError,
+    DeviceConnectionError,
+    NotConnectedError,
+)
 from .base import Backend, register_backend
 
 _BAD = re.compile(r'[|<>:"/\\?*\s]+')
@@ -62,6 +73,10 @@ class MockBackend(Backend):
     def connect(self) -> None:
         if self.settings.get("fail_connect"):
             raise DeviceConnectionError(f"mock: fallo de conexión simulado a {self.host}")
+        if self.settings.get("fail_auth"):
+            raise AuthenticationError(f"mock: simulated authentication failure on {self.host}")
+        if self.settings.get("fail_timeout"):
+            raise ConnectionTimeoutError(f"mock: simulated connection timeout to {self.host}")
         self._connected = True
 
     def disconnect(self) -> None:
@@ -75,13 +90,15 @@ class MockBackend(Backend):
         if not self._connected:
             raise NotConnectedError("mock: no conectado")
         self.history.append(command)
+        if command in (self.settings.get("timeout_commands") or ()):
+            raise CommandTimeoutError(command, message=f"mock: simulated timeout for {command!r}")
         key = " ".join(command.lower().split())
         if key in self.outputs:
             return str(self.outputs[key])
         f = getattr(self, "_files", {}).get(command_to_filename(command))
         if f is not None:
             return str(f.read_text(encoding="utf-8-sig"))
-        raise DeviceConnectionError(f"mock: no hay salida grabada para {command!r}")
+        raise CommandError(command, message=f"mock: no hay salida grabada para {command!r}")
 
     def send_config(self, lines: Sequence[str], **kwargs: Any) -> str:
         if not self._connected:

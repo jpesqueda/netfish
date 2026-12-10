@@ -38,6 +38,8 @@ class Feature:
         self.info: dict[str, Any] = {}
         self.raw: dict[str, Any] = {}       # comando -> salida parseada
         self.errors: dict[str, str] = {}    # comando -> error
+        #: command -> exception, so callers can classify the failure (0.2.0)
+        self.failures: dict[str, BaseException] = {}
         self.learned_at: str | None = None
 
     def __repr__(self) -> str:
@@ -76,6 +78,7 @@ class Feature:
             except Exception as exc:  # un comando fallido no aborta todo el learn
                 log.warning("learn %s: %r falló: %s", self.name, cmd, exc)
                 self.errors[cmd] = f"{type(exc).__name__}: {exc}"
+                self.failures[cmd] = exc
         if not self.raw:
             detail = json.dumps(self.errors, ensure_ascii=False)
             raise NetfishError(f"learn({self.name!r}) no obtuvo datos: {detail}")

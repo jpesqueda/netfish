@@ -52,3 +52,45 @@ class NotConnectedError(DeviceConnectionError):
 
 class FeatureNotSupportedError(NetfishError, LookupError):
     """learn() de un feature no soportado para el OS del dispositivo."""
+
+
+# --------------------------------------------------------------------------- #
+# 0.2.0: finer-grained collection errors (all keep DeviceConnectionError as
+# base, so existing ``except DeviceConnectionError`` handlers still catch them).
+# --------------------------------------------------------------------------- #
+class AuthenticationError(DeviceConnectionError):
+    """The device rejected the credentials. Never retried automatically."""
+
+
+class ConnectionTimeoutError(DeviceConnectionError, TimeoutError):
+    """The device did not answer within the connection timeout."""
+
+
+class CommandError(DeviceConnectionError):
+    """A command could not be executed, or the device answered with an error."""
+
+    def __init__(self, command: str, output: str = "", pattern: str = "",
+                 message: str | None = None) -> None:
+        self.command = command
+        self.output = output
+        self.pattern = pattern
+        text = message or f"Command {command!r} failed"
+        if output.strip():
+            text += f":\n{output.strip()}"
+        super().__init__(text)
+
+
+class CommandTimeoutError(CommandError, TimeoutError):
+    """A command did not complete within the command timeout."""
+
+
+class SnapshotError(NetfishError):
+    """A snapshot could not be written or read."""
+
+
+class SnapshotExistsError(SnapshotError, FileExistsError):
+    """The target directory already holds a snapshot and overwrite was not allowed."""
+
+
+class SnapshotIntegrityError(SnapshotError):
+    """The snapshot manifest is missing, corrupt, or its checksums do not match."""
