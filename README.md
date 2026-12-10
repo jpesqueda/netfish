@@ -119,7 +119,8 @@ netfish validate --change CHG12345 -r rules.yaml -e expected.yaml --strict   # o
 ```
 
 Declared changes are EXPECTED, other differences CHANGE (or FAIL on critical paths), and
-missing data is PARTIAL, never PASS. See [docs/validation.md](docs/validation.md).
+missing data is PARTIAL, never PASS. Add `--wait-convergence` to collect again until the
+validation passes (each attempt is kept). See [docs/validation.md](docs/validation.md).
 
 Inventories can be TXT (`address` or `name address [platform]` per line) or CSV
 (`hostname,ip,platform`), or a testbed YAML with `-t`. Everything for one change lands in
