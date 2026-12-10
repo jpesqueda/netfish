@@ -99,6 +99,15 @@ Phase 5: reports.
   validation of the same POST snapshot.
 - `docs/reports.md`.
 
+Phase 6: golden snapshots.
+
+- `netfish golden create|list|compare|export|import|delete` and
+  `netfish.assurance.golden.GoldenStore`: named baselines in `--store`,
+  `$NETFISH_GOLDEN_DIR` or `~/.netfish/golden`. Only complete, verified snapshots become
+  goldens (unless `--allow-partial`); imports are checked for path traversal, links, size
+  and integrity; deletes need confirmation or `--yes`.
+- `docs/golden.md`.
+
 ### Changed
 - Exit codes of `learn` and `diff` follow the table in `docs/exit-codes.md` (3 = collection
   failure, 4 = incomplete). `exec` and `run` are unchanged.
