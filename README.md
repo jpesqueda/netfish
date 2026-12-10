@@ -182,23 +182,26 @@ que veas un fallo en el reporte.
    (regex) o de `TemplateParser` (TTP o TextFSM), y declara `os`, `commands` y `schema`.
 2. Añade `tests/fixtures/<os>/<comando>/<caso>/input.txt` y `expected.json`.
 
-## Publicar en PyPI
+## Publicar una versión
 
-El nombre `netfish` está libre en PyPI, pero **PyPI no reserva nombres**: el primero
-que suba un paquete con ese nombre se lo queda. Los pasos, una sola vez:
+La publicación es automática. El workflow `.github/workflows/publish.yml` corre en cada
+push a `main`, lee la versión de `pyproject.toml` y, si todavía no existe el tag
+`v<versión>`, corre los tests en Windows y Linux, sube el paquete a PyPI con
+*Trusted Publishing* (sin tokens) y crea el tag y la Release de GitHub con las notas del
+`CHANGELOG.md` y el wheel/sdist adjuntos.
 
-1. Crea una cuenta en <https://pypi.org/account/register/> y activa 2FA (obligatorio).
-2. Sube el código a GitHub (por ejemplo `jpesqueda/netfish`).
-3. En PyPI ve a *Your projects → Publishing → Add a new pending publisher* y rellena:
-   owner `jpesqueda`, repositorio `netfish`, workflow `publish.yml`, environment `pypi`.
-   Esto crea el proyecto en PyPI la primera vez que publiques, sin tokens.
-4. En GitHub, *Settings → Environments*, crea el environment `pypi`.
-5. Publica una *Release* en GitHub (tag `v0.1.0`): el workflow
-   `.github/workflows/publish.yml` construye el wheel/sdist y los sube con
-   *Trusted Publishing*.
+Para sacar una versión nueva:
 
-Para ensayar antes, repite el paso 3 en <https://test.pypi.org> y lanza el workflow a
-mano (*Actions → Publish → Run workflow*, destino `testpypi`).
+1. Sube `version` en `pyproject.toml` y `__version__` en `src/netfish/__init__.py`
+   (deben coincidir; el workflow lo comprueba).
+2. Añade la sección `## [x.y.z] - fecha` al `CHANGELOG.md`.
+3. Haz merge a `main`.
+
+Si la versión no cambia, el workflow termina sin hacer nada. También se puede lanzar a
+mano desde *Actions → Release → Run workflow*.
+
+Configuración (una sola vez): en PyPI, *Publishing → trusted publisher* con owner
+`jpesqueda`, repo `netfish`, workflow `publish.yml` y environment `pypi`.
 
 ## Desarrollo
 
