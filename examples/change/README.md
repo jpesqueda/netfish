@@ -29,6 +29,15 @@ Profile commands are saved as evidence (and can be reparsed later); the structur
 comparison comes from the profile's features and the configuration diff. Copy
 `custom.yaml` (`netfish profiles show custom`) to write your own.
 
+With validation rules and expected changes ([docs/validation.md](../../docs/validation.md)):
+
+```powershell
+netfish pre  -t examples\lab\testbed_mock.yaml       --change CHG12345 -f interface platform
+netfish post -t examples\lab\testbed_mock_after.yaml --change CHG12345 -f interface platform `
+    -r examples\change\rules.yaml -e examples\change\expected.yaml
+netfish validate --change CHG12345 -r examples\change\rules.yaml   # without expectations: FAIL
+```
+
 Result:
 
 ```text
@@ -36,5 +45,6 @@ CHG12345/
 ├── Pre_Checks/      manifest.json + <device>/<feature>.json, commands/, raw/
 ├── Post_Checks/
 ├── Diffs/           compare_<UTC timestamp>.json / .txt
-└── Logs/            pre.log, post.log, comparison.log (secrets redacted)
+├── Validations/     validation_<UTC timestamp>.json / .txt
+└── Logs/            pre.log, post.log, comparison.log, validation.log (secrets redacted)
 ```

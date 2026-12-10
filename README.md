@@ -111,9 +111,19 @@ netfish reparse --snapshot CHG12345/Pre_Checks                  # rerun parsers 
 Add `--profile upgrade` (see `netfish profiles list`) to collect what a kind of change
 needs, and `-b` to save and compare the running configuration.
 
+Validate the POST snapshot with YAML rules and the changes you expect:
+
+```powershell
+netfish post -hf hosts.csv -u admin --change CHG12345 -r rules.yaml -e expected.yaml
+netfish validate --change CHG12345 -r rules.yaml -e expected.yaml --strict   # offline
+```
+
+Declared changes are EXPECTED, other differences CHANGE (or FAIL on critical paths), and
+missing data is PARTIAL, never PASS. See [docs/validation.md](docs/validation.md).
+
 Inventories can be TXT (`address` or `name address [platform]` per line) or CSV
 (`hostname,ip,platform`), or a testbed YAML with `-t`. Everything for one change lands in
-`CHG12345/` (`Pre_Checks`, `Post_Checks`, `Diffs`, `Logs`). See
+`CHG12345/` (`Pre_Checks`, `Post_Checks`, `Diffs`, `Validations`, `Logs`). See
 [examples/change](examples/change/README.md).
 
 Features incluidos: `interface` (iosxe/ios/eos), `platform` (iosxe/ios/eos) y `pool` (F5).

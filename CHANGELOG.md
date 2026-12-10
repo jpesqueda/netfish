@@ -69,6 +69,21 @@ Phase 2b: profiles and configuration backups.
 - `netfish profiles list|show`, `netfish features list`, `netfish parsers list`.
 - Per-item collection failures are logged at INFO (log file) instead of WARNING (console).
 
+Phase 4: validation rules and expected changes.
+
+- `netfish.validation`: YAML rules with 20 operators (`equals`, `not_equals`,
+  `greater_than`, `less_than`, `greater_or_equal`, `less_or_equal`, `contains`,
+  `not_contains`, `exists`, `not_exists`, `regex`, `unchanged`, `added`, `removed`,
+  `increased`, `decreased`, `delta`, `percentage_delta`, `subset`, `superset`) from a closed
+  table (no `eval`); path selection with `*` wildcards, `where` filters, device and
+  platform filters, `severity`, `optional`; counter reset/rollover handling.
+- Expected changes YAML (`{before, after}`, `added`/`removed`, running-config lines).
+  Differences are classified EXPECTED / CHANGE / WARNING / FAIL with a policy and
+  critical paths; a declared change that did not happen is FAIL; missing data is PARTIAL.
+- `netfish validate` and `netfish post --validate -r rules.yaml -e expected.yaml`
+  (`--strict`, `--json`); results in `<CHANGE>/Validations/` and `Logs/validation.log`.
+- `docs/validation.md`, `examples/change/rules.yaml`, `examples/change/expected.yaml`.
+
 ### Changed
 - Exit codes of `learn` and `diff` follow the table in `docs/exit-codes.md` (3 = collection
   failure, 4 = incomplete). `exec` and `run` are unchanged.
