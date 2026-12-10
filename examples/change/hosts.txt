@@ -1,0 +1,5 @@
+# One device per line: "address" or "name address [platform]".
+# Addresses are documentation ranges (RFC 5737); replace them with yours.
+192.0.2.10
+CORE-SW02 192.0.2.11 iosxe
+DC-NX01   192.0.2.12 nxos

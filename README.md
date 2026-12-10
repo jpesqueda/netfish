@@ -98,6 +98,21 @@ the result is `PARTIAL` or `ERROR`, never `PASS`. Snapshots carry SHA-256 checks
 (or use `--timestamp`). Exit codes: 0 pass, 1 changes, 2 invalid input, 3 collection
 failure, 4 incomplete data, 5 internal error. See [docs/exit-codes.md](docs/exit-codes.md).
 
+### PRE/POST change activity
+
+```powershell
+netfish pre  -hf hosts.csv -u admin --change CHG12345           # password prompted
+# ... change window ...
+netfish post -hf hosts.csv -u admin --change CHG12345 --compare
+netfish compare --change CHG12345                               # offline, any time later
+netfish reparse --snapshot CHG12345/Pre_Checks                  # rerun parsers on saved raw output
+```
+
+Inventories can be TXT (`address` or `name address [platform]` per line) or CSV
+(`hostname,ip,platform`), or a testbed YAML with `-t`. Everything for one change lands in
+`CHG12345/` (`Pre_Checks`, `Post_Checks`, `Diffs`, `Logs`). See
+[examples/change](examples/change/README.md).
+
 Features incluidos: `interface` (iosxe/ios/eos), `platform` (iosxe/ios/eos) y `pool` (F5).
 Para añadir uno, crea una subclase de `netfish.ops.Feature` y regístrala con
 `@register_feature` o con el entry point `netfish.features`.

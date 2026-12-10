@@ -8,6 +8,10 @@
     netfish learn  -t testbed.yaml -f interface platform -o snap_antes [-d R1 R2] [-w 20]
                    [--overwrite | --timestamp] [--change CHG12345]
     netfish diff   snap_antes snap_despues [--json cambios.json] [--no-verify]
+    netfish pre    -hf hosts.txt -u admin --platform iosxe --change CHG12345
+    netfish post   -hf hosts.txt -u admin --platform iosxe --change CHG12345 --compare
+    netfish compare --pre CHG12345/Pre_Checks --post CHG12345/Post_Checks
+    netfish reparse --snapshot CHG12345/Pre_Checks
     netfish --version
 
 Exit codes of learn/diff (see docs/exit-codes.md):
@@ -114,6 +118,17 @@ def _build() -> argparse.ArgumentParser:
     d.add_argument("--no-verify", action="store_true",
                    help="Skip the SHA-256 integrity check of the snapshots (not recommended)")
 
+    from . import cli_activity
+
+    cli_activity.add_parsers(sub)
+
+    rp = sub.add_parser("reparse", help="Re-run the parsers on a saved snapshot (offline)")
+    rp.add_argument("--snapshot", "-s", required=True, type=Path, help="Snapshot directory")
+    rp.add_argument("--output", "-o", type=Path,
+                    help="New snapshot directory (default: <snapshot>_reparsed_<timestamp>)")
+    rp.add_argument("--overwrite", action="store_true", help="Replace --output if it exists")
+    rp.add_argument("--no-verify", action="store_true", help="Skip the integrity check")
+
     r = sub.add_parser("run", help="Ejecuta scripts de prueba y genera reportes")
     r.add_argument("scripts", nargs="+", type=Path)
     r.add_argument("--testbed", "-t", type=Path)
@@ -185,6 +200,33 @@ def _select(tbobj: Any, names: list[str]) -> list[Any]:
 
 
 def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
+    if args.cmd == "reparse":
+        from .assurance.storage import timestamped
+        from .snapshot import reparse
+
+        new = reparse(args.snapshot, verify=not args.no_verify)
+        target = args.output or timestamped(args.snapshot.with_name(
+            args.snapshot.name + "_reparsed"))
+        if target.resolve() == args.snapshot.resolve():
+            print("error: --output must differ from --snapshot (reparse never modifies the "
+                  "original)", file=sys.stderr)
+            return int(ExitCode.INVALID_INPUT)
+        try:
+            path = new.save(target, overwrite=args.overwrite)
+        except SnapshotExistsError:
+            raise
+        except SnapshotError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return int(ExitCode.INVALID_INPUT)
+        _print_capture(new)
+        print(f"Reparsed snapshot saved to {path}  (status: {new.status.value})")
+        return int(new.exit_code())
+
+    if args.cmd in ("pre", "post", "compare"):
+        from . import cli_activity
+
+        return cli_activity.dispatch(args)
+
     if args.cmd == "list":
         from .ops import list_features
 

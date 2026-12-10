@@ -56,6 +56,7 @@ from .status import (
     ExitCode,
     ResultStatus,
     classify_exception,
+    looks_like_cli_error,
     summarize_capture,
 )
 
@@ -67,12 +68,6 @@ log = logging.getLogger(__name__)
 
 DEFAULT_WORKERS = 20
 
-#: First lines of a CLI reply that mean the device rejected the command
-#: (IOS/IOS-XE/NX-OS/EOS "% Invalid ...", Junos "syntax error").
-_CLI_ERROR_PREFIXES = ("% invalid", "% incomplete", "% ambiguous", "% unknown command",
-                       "% unrecognized", "syntax error")
-
-
 def _netfish_version() -> str:
     from . import __version__
 
@@ -81,16 +76,6 @@ def _netfish_version() -> str:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def looks_like_cli_error(output: str) -> bool:
-    """True when the first non-empty lines of ``output`` are a CLI error reply.
-
-    Only the head of the output is checked so that logs or configs that merely
-    *contain* such text are not misread. An empty output is not an error.
-    """
-    head = [ln.strip().lower() for ln in output.splitlines() if ln.strip()][:3]
-    return any(ln.startswith(_CLI_ERROR_PREFIXES) for ln in head)
 
 
 # --------------------------------------------------------------------------- #
@@ -216,12 +201,17 @@ class Snapshot:
     # ---- 0.2.0 ---------------------------------------------------------- #
     #: device -> capture record (status of every feature and command)
     captures: dict[str, DeviceCapture] = field(default_factory=dict)
+    #: device -> command -> raw output of the commands behind ``features``
+    #: (kept even when parsing failed; used by offline reparse)
+    raw: dict[str, dict[str, str]] = field(default_factory=dict)
     snapshot_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     schema_version: int = SCHEMA_VERSION
     netfish_version: str = field(default_factory=_netfish_version)
     change_id: str | None = None
     profile: str | None = None
     label: str | None = None
+    #: snapshot_id this one was derived from (offline reparse)
+    source_snapshot: str | None = None
     duration: float = 0.0
     expected_devices: list[str] = field(default_factory=list)
     expected_features: list[str] = field(default_factory=list)
@@ -313,6 +303,7 @@ class Snapshot:
             "change_id": self.change_id,
             "profile": self.profile,
             "label": self.label,
+            "source_snapshot": self.source_snapshot,
         }
 
     # ------------------------------------------------------------------ #
@@ -330,13 +321,16 @@ class Snapshot:
 
     def _write(self, root: Path) -> None:
         recs = self.records()
-        devices = sorted(set(recs) | set(self.features) | set(self.commands) | set(self.errors))
+        devices = sorted(set(recs) | set(self.features) | set(self.commands) | set(self.errors)
+                         | set(self.raw))
         dev_dirs = _unique_names(devices)
         layout: dict[str, Any] = {}
         for dev in devices:
             ddir = root / dev_dirs[dev]
             feats = self.features.get(dev, {})
             cmds = self.commands.get(dev, {})
+            raws = self.raw.get(dev, {})
+            raw_files = _unique_files(list(raws))
             feat_files = {f: n + ".json" for f, n in _unique_names(list(feats)).items()}
             cmd_files = _unique_files(list(cmds))
             for feat, info in feats.items():
@@ -344,7 +338,10 @@ class Snapshot:
                             json.dumps(info, indent=2, ensure_ascii=False))
             for cmd, out in cmds.items():
                 _write_text(ddir / "commands" / cmd_files[cmd], out)
-            layout[dev] = {"dir": dev_dirs[dev], "features": feat_files, "commands": cmd_files}
+            for cmd, out in raws.items():
+                _write_text(ddir / "raw" / raw_files[cmd], out)
+            layout[dev] = {"dir": dev_dirs[dev], "features": feat_files, "commands": cmd_files,
+                           "raw": raw_files}
 
         manifest: dict[str, Any] = {
             **self.metadata(),
@@ -436,6 +433,7 @@ class Snapshot:
             change_id=manifest.get("change_id"),
             profile=manifest.get("profile"),
             label=manifest.get("label"),
+            source_snapshot=manifest.get("source_snapshot"),
             duration=float(manifest.get("duration", 0.0)),
             expected_devices=list(expected.get("devices", [])),
             expected_features=list(expected.get("features", [])),
@@ -451,7 +449,10 @@ class Snapshot:
                     p.read_text(encoding="utf-8"))
             for cmd, fname in lay.get("commands", {}).items():
                 p = ensure_within(root, ddir / "commands" / fname)
-                snap.commands.setdefault(dev, {})[cmd] = p.read_text(encoding="utf-8")
+                snap.commands.setdefault(dev, {})[cmd] = _read_raw(p)
+            for cmd, fname in lay.get("raw", {}).items():
+                p = ensure_within(root, ddir / "raw" / fname)
+                snap.raw.setdefault(dev, {})[cmd] = _read_raw(p)
         return snap
 
 
@@ -480,6 +481,11 @@ def _unique_files(commands: Sequence[str]) -> dict[str, str]:
     return out
 
 
+def _read_raw(path: Path) -> str:
+    with path.open(encoding="utf-8", newline="") as fh:
+        return fh.read()
+
+
 def _write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     # newline="" keeps raw device output byte-identical on Windows
@@ -500,12 +506,18 @@ def take_snapshot(
     change_id: str | None = None,
     profile: str | None = None,
     label: str | None = None,
+    retries: int = 0,
+    backoff: float = 1.0,
 ) -> Snapshot:
     """Learn ``features`` and capture ``commands`` on one or more devices, in parallel.
 
     A failure on one device, feature or command never stops the others; it is
     recorded with its :class:`~netfish.status.CaptureStatus` in
     :attr:`Snapshot.captures` (and as text in :attr:`Snapshot.errors`).
+
+    ``retries`` reconnects after a connection error or timeout, waiting
+    ``backoff * 2**attempt`` seconds (capped at 30 s). Authentication errors are
+    never retried, so accounts are not locked out.
     """
     from concurrent.futures import ThreadPoolExecutor
 
@@ -514,6 +526,8 @@ def take_snapshot(
 
     if workers < 1:
         raise ValueError("workers must be >= 1")
+    if retries < 0:
+        raise ValueError("retries must be >= 0")
     devices = [target] if isinstance(target, Device) else list(target)
     feats, cmds = list(dict.fromkeys(features)), list(dict.fromkeys(commands))
     snap = Snapshot(change_id=change_id, profile=profile, label=label,
@@ -529,10 +543,11 @@ def take_snapshot(
         rec = DeviceCapture(name=dev.name, os=dev.os)
         feat_data: dict[str, dict[str, Any]] = {}
         cmd_data: dict[str, str] = {}
+        raw_data: dict[str, str] = {}
         errors: dict[str, str] = {}
         try:
             if connect and not dev.connected:
-                dev.connect()
+                _connect_with_retries(dev, retries, backoff)
         except Exception as exc:
             rec.connect_status = classify_exception(exc, "connect")
             rec.error = errors["connect"] = f"{type(exc).__name__}: {exc}"
@@ -544,7 +559,7 @@ def take_snapshot(
                 rec.commands[c] = ItemCapture(rec.connect_status, not_collected)
         else:
             for f in feats:
-                rec.features[f] = _learn_feature(dev, f, feat_data, errors)
+                rec.features[f] = _learn_feature(dev, f, feat_data, errors, raw_data)
             for c in cmds:
                 rec.commands[c] = _run_command(dev, c, cmd_data, errors)
         rec.duration = time.perf_counter() - t0
@@ -554,6 +569,8 @@ def take_snapshot(
                 snap.features[dev.name] = feat_data
             if cmd_data:
                 snap.commands[dev.name] = cmd_data
+            if raw_data:
+                snap.raw[dev.name] = raw_data
             if errors:
                 snap.errors[dev.name] = errors
 
@@ -564,15 +581,37 @@ def take_snapshot(
     return snap
 
 
+def _connect_with_retries(dev: Device, retries: int, backoff: float) -> None:
+    attempt = 0
+    while True:
+        try:
+            dev.connect()
+            return
+        except Exception as exc:
+            status = classify_exception(exc, "connect")
+            if attempt >= retries or status not in (CaptureStatus.CONNECTION_ERROR,
+                                                    CaptureStatus.TIMEOUT):
+                raise
+            delay = min(backoff * 2 ** attempt, 30.0)
+            attempt += 1
+            log.info("%s: %s, retry %d/%d in %.1fs", dev.name, status.value, attempt,
+                     retries, delay)
+            time.sleep(delay)
+
+
 def _learn_feature(dev: Device, feature: str, out: dict[str, dict[str, Any]],
-                   errors: dict[str, str]) -> ItemCapture:
+                   errors: dict[str, str], raw: dict[str, str] | None = None) -> ItemCapture:
     from .ops import get_feature
 
     t0 = time.perf_counter()
     obj = None
     try:
         obj = get_feature(feature)(dev)
-        obj.learn()
+        try:
+            obj.learn()
+        finally:
+            if raw is not None:
+                raw.update(getattr(obj, "outputs", {}))
     except Exception as exc:
         failures = dict(obj.failures) if obj is not None else {}
         msg = f"{type(exc).__name__}: {exc}"
@@ -582,8 +621,11 @@ def _learn_feature(dev: Device, feature: str, out: dict[str, dict[str, Any]],
                                        for e in failures.values())
         else:
             status = classify_exception(exc, "feature")
+        log.warning("%s: feature %s failed (%s): %s", dev.name, feature, status.value, exc)
         return ItemCapture(status=status, error=msg, duration=time.perf_counter() - t0,
                            errors=dict(obj.errors) if obj is not None else {})
+    log.debug("%s: feature %s learned (%d command errors, %.2fs)", dev.name, feature,
+              len(obj.errors), time.perf_counter() - t0)
     out[feature] = obj.info
     for cmd, err in obj.errors.items():
         errors[f"{feature}:{cmd}"] = err
@@ -601,14 +643,76 @@ def _run_command(dev: Device, command: str, out: dict[str, str],
         raw = dev.execute(command)
     except Exception as exc:
         msg = errors[command] = f"{type(exc).__name__}: {exc}"
-        return ItemCapture(status=classify_exception(exc, "command"), error=msg,
-                           duration=time.perf_counter() - t0)
+        status = classify_exception(exc, "command")
+        log.warning("%s: %r failed (%s): %s", dev.name, command, status.value, exc)
+        return ItemCapture(status=status, error=msg, duration=time.perf_counter() - t0)
     out[command] = str(raw)  # raw output is kept even when the device rejected it
+    elapsed = time.perf_counter() - t0
     if looks_like_cli_error(str(raw)):
         msg = errors[command] = "CommandError: device rejected the command"
-        return ItemCapture(status=CaptureStatus.COMMAND_ERROR, error=msg,
-                           duration=time.perf_counter() - t0)
-    return ItemCapture(duration=time.perf_counter() - t0)
+        log.warning("%s: %r rejected by the device", dev.name, command)
+        return ItemCapture(status=CaptureStatus.COMMAND_ERROR, error=msg, duration=elapsed)
+    log.debug("%s: %r ok (%d bytes, %.2fs)", dev.name, command, len(str(raw)), elapsed)
+    return ItemCapture(duration=elapsed)
+
+
+def reparse(snapshot: Snapshot | str | Path, *, verify: bool = True) -> Snapshot:
+    """Rebuild the features of a snapshot from its saved raw outputs, offline.
+
+    Returns a **new** snapshot (new ``snapshot_id``, ``source_snapshot`` set to
+    the original) with the current parsers' results; the original is untouched.
+    Devices that failed to connect keep their original record. Features whose
+    raw outputs were not saved (0.1.x snapshots) are ``MISSING_DATA``.
+    """
+    from .ops import get_feature
+
+    src = snapshot if isinstance(snapshot, Snapshot) else Snapshot.load(snapshot, verify=verify)
+    t0 = time.perf_counter()
+    out = Snapshot(
+        commands={d: dict(c) for d, c in src.commands.items()},
+        raw={d: dict(r) for d, r in src.raw.items()},
+        excludes=dict(src.excludes), change_id=src.change_id, profile=src.profile,
+        label=f"{src.label or 'snapshot'} (reparsed)", source_snapshot=src.snapshot_id or None,
+        expected_devices=list(src.expected_devices or src.devices),
+        expected_features=list(src.expected_features),
+        expected_commands=list(src.expected_commands),
+    )
+    for name, rec in src.records().items():
+        new = DeviceCapture(name=name, os=rec.os, connect_status=rec.connect_status,
+                            error=rec.error, commands=dict(rec.commands))
+        out.captures[name] = new
+        if not rec.connected:
+            continue
+        outputs = src.raw.get(name, {})
+        for feat in rec.features:
+            f0 = time.perf_counter()
+            obj = None
+            try:
+                cls = get_feature(feat)
+                out.excludes.setdefault(feat, list(cls.diff_exclude))
+                obj = cls(None, os=rec.os)
+                obj.learn(outputs=outputs)
+            except Exception as exc:
+                failures = dict(obj.failures) if obj is not None else {}
+                status = (summarize_capture(classify_exception(e, "parse")
+                                            for e in failures.values())
+                          if failures else classify_exception(exc, "parse"))
+                msg = f"{type(exc).__name__}: {exc}"
+                out.errors.setdefault(name, {})[feat] = msg
+                new.features[feat] = ItemCapture(status, msg, time.perf_counter() - f0,
+                                                 dict(obj.errors) if obj is not None else {})
+                continue
+            out.features.setdefault(name, {})[feat] = obj.info
+            for cmd, err in obj.errors.items():
+                out.errors.setdefault(name, {})[f"{feat}:{cmd}"] = err
+            new.features[feat] = ItemCapture(
+                CaptureStatus.PARTIAL if obj.errors else CaptureStatus.SUCCESS, None,
+                time.perf_counter() - f0, dict(obj.errors))
+        for cmd, item in rec.commands.items():
+            if not item.ok:
+                out.errors.setdefault(name, {})[cmd] = item.error or item.status.value
+    out.duration = time.perf_counter() - t0
+    return out
 
 
 # --------------------------------------------------------------------------- #

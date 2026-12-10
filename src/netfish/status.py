@@ -25,6 +25,7 @@ from .exceptions import (
     DeviceConnectionError,
     EmptyOutputError,
     FeatureNotSupportedError,
+    MissingOutputError,
     NotConnectedError,
     ParserNotFoundError,
     SchemaValidationError,
@@ -121,7 +122,7 @@ def classify_exception(exc: BaseException, stage: Stage = "command") -> CaptureS
         return CaptureStatus.TIMEOUT
     if isinstance(exc, (ParserNotFoundError, FeatureNotSupportedError)):
         return CaptureStatus.UNSUPPORTED
-    if isinstance(exc, EmptyOutputError):
+    if isinstance(exc, (EmptyOutputError, MissingOutputError)):
         return CaptureStatus.MISSING_DATA
     if isinstance(exc, SchemaValidationError):
         return CaptureStatus.PARSE_ERROR
@@ -168,3 +169,30 @@ def summarize_capture(statuses: Iterable[CaptureStatus]) -> CaptureStatus:
         return CaptureStatus.PARTIAL
     # every item failed: keep the reason when it is the same for all of them
     return items[0] if len(set(items)) == 1 else CaptureStatus.MISSING_DATA
+
+
+#: First lines of a CLI reply that mean the device rejected the command
+#: (IOS/IOS-XE/NX-OS/EOS "% Invalid ...", Junos "syntax error").
+_CLI_ERROR_PREFIXES = ("% invalid", "% incomplete", "% ambiguous", "% unknown command",
+                       "% unrecognized", "syntax error")
+
+
+def looks_like_cli_error(output: str) -> bool:
+    """True when the first non-empty lines of ``output`` are a CLI error reply.
+
+    Only the head of the output is checked so that logs or configs that merely
+    *contain* such text are not misread. An empty output is not an error.
+    """
+    head = [ln.strip().lower() for ln in output.splitlines() if ln.strip()][:3]
+    return any(ln.startswith(_CLI_ERROR_PREFIXES) for ln in head)
+
+
+#: Precedence of exit codes when several conditions apply (most severe first).
+_EXIT_PRECEDENCE = (ExitCode.INTERNAL_ERROR, ExitCode.INVALID_INPUT,
+                    ExitCode.COLLECTION_FAILED, ExitCode.INCOMPLETE, ExitCode.FAILED,
+                    ExitCode.OK)
+
+
+def worst_exit(*codes: ExitCode) -> ExitCode:
+    """The most severe of ``codes``: 5 > 2 > 3 > 4 > 1 > 0."""
+    return min(codes, key=_EXIT_PRECEDENCE.index, default=ExitCode.OK)
