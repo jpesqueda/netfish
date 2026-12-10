@@ -105,6 +105,12 @@ def _collection_args(p: argparse.ArgumentParser) -> None:
                       help=f"Features to learn (default: {' '.join(DEFAULT_FEATURES)})")
     what.add_argument("-c", "--commands", nargs="*", default=[], help="Raw commands to save")
     what.add_argument("-cf", "--command-file", type=Path, help="File with one command per line")
+    what.add_argument("--profile", help="Activity profile: built-in name (netfish profiles list) "
+                                        "or path to a profile YAML")
+    what.add_argument("-b", "--backup", action="store_true",
+                      help="Also save the running configuration")
+    what.add_argument("--backup-timeout", type=_positive, default=600,
+                      help="Timeout for the configuration backup in seconds (default: 600)")
     out = p.add_argument_group("output")
     out.add_argument("--change", help="Change/activity ID (folder name and metadata)")
     out.add_argument("-o", "--output", type=Path, default=Path("."),
@@ -205,9 +211,8 @@ def _devices(args: argparse.Namespace) -> list[Any]:
 
 def _backend_settings(args: argparse.Namespace) -> dict[str, Any]:
     if args.backend == "scrapli":
-        return {"timeout_socket": args.conn_timeout, "timeout_transport": args.conn_timeout,
-                "timeout_ops": args.timeout}
-    return {"conn_timeout": args.conn_timeout, "read_timeout_override": args.timeout}
+        return {"timeout_socket": args.conn_timeout, "timeout_transport": args.conn_timeout}
+    return {"conn_timeout": args.conn_timeout}
 
 
 def _commands(args: argparse.Namespace) -> list[str]:
@@ -225,14 +230,17 @@ def _commands(args: argparse.Namespace) -> list[str]:
 def _collect(args: argparse.Namespace) -> int:
     from .logging_setup import activity_log
     from .ops import get_feature
+    from .profiles import load_profile
     from .snapshot import take_snapshot
 
     phase = args.cmd
     activity = _activity(args.output, args.change)
-    features = list(dict.fromkeys(args.features or DEFAULT_FEATURES))
+    profile = load_profile(args.profile) if args.profile else None  # validated up front
+    features = list(dict.fromkeys(args.features or ([] if profile else DEFAULT_FEATURES)))
     for f in features:
         get_feature(f)  # unknown feature -> error before connecting
     commands = _commands(args)
+    backup = True if args.backup else None  # None: the profile decides
     try:
         target = activity.new_snapshot_target(phase, overwrite=args.overwrite,
                                               timestamp=args.timestamp)
@@ -249,8 +257,12 @@ def _collect(args: argparse.Namespace) -> int:
     devices = _devices(args)
 
     _banner(f"NETFISH {phase.upper()} SNAPSHOT")
-    _kv([("Change ID", args.change or "-"), ("Devices", len(devices)),
-         ("Features", ", ".join(features)), ("Commands", len(commands)),
+    all_features = list(dict.fromkeys([*features, *(profile.features if profile else [])]))
+    n_commands = len(set(commands) | set(profile.all_commands() if profile else []))
+    do_backup = bool(args.backup or (profile and profile.backup))
+    _kv([("Change ID", args.change or "-"), ("Profile", profile.name if profile else "-"),
+         ("Devices", len(devices)), ("Features", ", ".join(all_features) or "-"),
+         ("Commands", n_commands), ("Configuration backup", "yes" if do_backup else "no"),
          ("Workers", args.workers), ("Output", target)])
     if args.dry_run:
         for dev in devices:
@@ -266,7 +278,8 @@ def _collect(args: argparse.Namespace) -> int:
                  args.change, len(devices), features, len(commands))
         snap = take_snapshot(devices, features=features, commands=commands,
                              workers=args.workers, change_id=args.change, label=phase,
-                             retries=args.retries)
+                             retries=args.retries, profile=profile, backup=backup,
+                             command_timeout=args.timeout, backup_timeout=args.backup_timeout)
         for dev in devices:
             try:
                 dev.disconnect()
@@ -278,7 +291,7 @@ def _collect(args: argparse.Namespace) -> int:
     from .cli import _print_capture
 
     print()
-    _print_capture(snap)
+    _print_capture(snap, max_errors=10)
     summary = snap.summary()
     _banner("SUMMARY")
     _kv([("Status", snap.status.value),
@@ -368,7 +381,7 @@ def _banner(title: str) -> None:
 
 def _kv(rows: list[tuple[str, Any]]) -> None:
     for key, value in rows:
-        print(f"    {key:<16}: {value}")
+        print(f"    {key:<22}: {value}")
 
 
 def _hms(seconds: float) -> str:

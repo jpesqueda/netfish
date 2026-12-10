@@ -1,0 +1,22 @@
+# Netfish activity profile: tacacs. Read-only commands only.
+name: tacacs
+description: TACACS+ migration (AAA configuration and server reachability)
+backup: true
+commands:
+  ios:
+  - command: show tacacs
+    optional: true
+  - show aaa servers
+  - command: show aaa method-lists all
+    optional: true
+  iosxe:
+  - command: show tacacs
+    optional: true
+  - show aaa servers
+  - command: show aaa method-lists all
+    optional: true
+  nxos:
+  - show tacacs-server
+  - show aaa authentication
+  - show aaa authorization
+  - show aaa accounting

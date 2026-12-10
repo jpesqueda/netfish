@@ -52,6 +52,23 @@ Phase 2: PRE/POST activities.
   authentication errors are never retried.
 - Log files per activity step with secret redaction (`netfish.logging_setup`).
 
+Phase 2b: profiles and configuration backups.
+
+- `netfish.profiles`: 17 built-in activity profiles (`full`, `upgrade`, `reload`, `routing`,
+  `switching`, `interface`, `vlan`, `bgp`, `ospf`, `tacacs`, `aaa`, `datacenter`, `vpc`,
+  `vxlan`, `health`, `config`, `custom`) with per-platform read-only commands for IOS,
+  IOS-XE, NX-OS and EOS. `--profile NAME|FILE.yaml`; profiles are schema-validated
+  before connecting. Optional commands rejected by a device and features not supported on
+  its platform are *skipped* (listed per device), not failed. Profile commands are saved as
+  evidence and not diffed unless `compare: true`.
+- `-b/--backup` and `--backup-timeout` (600 s): running configuration saved in the snapshot
+  (`<device>/backup/running-config.txt`) and compared line by line, ignoring volatile header
+  lines (`Current configuration`, `Last configuration change`, `!Time:` ...).
+- `--timeout` is applied per command (Netmiko `read_timeout`, Scrapli `timeout_ops`) via
+  `Device.command_kwargs`; `take_snapshot(command_timeout=, backup_timeout=)`.
+- `netfish profiles list|show`, `netfish features list`, `netfish parsers list`.
+- Per-item collection failures are logged at INFO (log file) instead of WARNING (console).
+
 ### Changed
 - Exit codes of `learn` and `diff` follow the table in `docs/exit-codes.md` (3 = collection
   failure, 4 = incomplete). `exec` and `run` are unchanged.

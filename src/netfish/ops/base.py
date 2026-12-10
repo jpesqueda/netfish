@@ -91,7 +91,7 @@ class Feature:
                         raise CommandError(cmd, text)
                     self.raw[cmd] = self.device.parse(cmd, output=text)
             except Exception as exc:  # un comando fallido no aborta todo el learn
-                log.warning("learn %s: %r falló: %s", self.name, cmd, exc)
+                log.info("learn %s: %r failed: %s", self.name, cmd, exc)
                 self.errors[cmd] = f"{type(exc).__name__}: {exc}"
                 self.failures[cmd] = exc
         if not self.raw:

@@ -1,0 +1,35 @@
+# Netfish activity profile: health. Read-only commands only.
+name: health
+description: Device health (CPU, memory, environment, logs)
+features:
+- platform
+commands:
+  ios:
+  - show processes cpu sorted
+  - show processes memory sorted
+  - command: show environment all
+    optional: true
+  - show logging
+  - command: show interfaces counters errors
+    optional: true
+  iosxe:
+  - show processes cpu sorted
+  - show processes memory sorted
+  - command: show environment all
+    optional: true
+  - command: show platform resources
+    optional: true
+  - show logging
+  - command: show interfaces counters errors
+    optional: true
+  nxos:
+  - show system resources
+  - show environment
+  - show module
+  - show logging logfile
+  - show interface counters errors
+  eos:
+  - show processes top once
+  - show environment all
+  - show logging
+  - show interfaces counters errors

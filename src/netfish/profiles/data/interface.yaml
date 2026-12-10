@@ -1,0 +1,30 @@
+# Netfish activity profile: interface. Read-only commands only.
+name: interface
+description: Interface modification
+features:
+- interface
+commands:
+  ios:
+  - show interfaces
+  - show interfaces description
+  - command: show interfaces status
+    optional: true
+  - command: show interfaces counters errors
+    optional: true
+  iosxe:
+  - show interfaces
+  - show interfaces description
+  - command: show interfaces status
+    optional: true
+  - command: show interfaces counters errors
+    optional: true
+  nxos:
+  - show interface
+  - show interface description
+  - show interface status
+  - show interface counters errors
+  eos:
+  - show interfaces
+  - show interfaces description
+  - show interfaces status
+  - show interfaces counters errors

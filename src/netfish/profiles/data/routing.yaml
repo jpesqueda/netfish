@@ -1,0 +1,52 @@
+# Netfish activity profile: routing. Read-only commands only.
+name: routing
+description: Routing protocol activity (routes and adjacencies)
+features:
+- interface
+commands:
+  ios:
+  - show ip route
+  - show ip route summary
+  - show ip protocols
+  - command: show ip ospf neighbor
+    optional: true
+  - command: show ip ospf interface brief
+    optional: true
+  - command: show ip bgp summary
+    optional: true
+  - command: show ip eigrp neighbors
+    optional: true
+  - command: show ip cef summary
+    optional: true
+  iosxe:
+  - show ip route
+  - show ip route summary
+  - show ip protocols
+  - command: show ip ospf neighbor
+    optional: true
+  - command: show ip ospf interface brief
+    optional: true
+  - command: show ip bgp summary
+    optional: true
+  - command: show ip eigrp neighbors
+    optional: true
+  - command: show ip cef summary
+    optional: true
+  nxos:
+  - show ip route vrf all
+  - show ip route summary vrf all
+  - command: show ip ospf neighbors vrf all
+    optional: true
+  - command: show ip ospf interface brief vrf all
+    optional: true
+  - command: show bgp all summary vrf all
+    optional: true
+  - command: show ip eigrp neighbors vrf all
+    optional: true
+  eos:
+  - show ip route
+  - show ip route summary
+  - command: show ip ospf neighbor
+    optional: true
+  - command: show ip bgp summary
+    optional: true

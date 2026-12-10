@@ -235,7 +235,7 @@ def test_cli_pre_post_compare_flow(tmp_path: Path, capsys: pytest.CaptureFixture
     base = ["-o", str(tmp_path), "--change", "CHG1", "-f", "interface", "platform"]
     assert main(["pre", "-t", MOCK_TB, *base]) == 0
     out = capsys.readouterr().out
-    assert "NETFISH PRE SNAPSHOT" in out and "Status          : SUCCESS" in out
+    assert "NETFISH PRE SNAPSHOT" in out and "SUCCESS" in out
     act = tmp_path / "CHG1"
     assert (act / "Pre_Checks" / "manifest.json").is_file()
     assert (act / "Logs" / "pre.log").is_file()
@@ -298,6 +298,7 @@ class FakeNetmiko:
     """Netmiko stand-in: answers with the R1 lab outputs; 192.0.2.66 rejects logins."""
 
     seen: ClassVar[list[dict[str, Any]]] = []
+    kwargs: ClassVar[list[dict[str, Any]]] = []
 
     def __init__(self, **params: Any) -> None:
         FakeNetmiko.seen.append(params)
@@ -309,6 +310,7 @@ class FakeNetmiko:
         return self.alive
 
     def send_command(self, cmd: str, **kw: Any) -> str:
+        FakeNetmiko.kwargs.append(kw)
         name = cmd.replace(" ", "_") + ".txt"
         return (LAB_DIR / "mocks" / "R1" / name).read_text(encoding="utf-8")
 
@@ -322,6 +324,7 @@ def fake_netmiko(monkeypatch: pytest.MonkeyPatch) -> type[FakeNetmiko]:
     mod.ConnectHandler = FakeNetmiko  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "netmiko", mod)
     FakeNetmiko.seen = []
+    FakeNetmiko.kwargs = []
     return FakeNetmiko
 
 
@@ -337,7 +340,8 @@ def test_cli_inventory_flow_with_env_password(tmp_path: Path, monkeypatch: pytes
     assert rc == 3  # BAD rejected the credentials
     assert len([p for p in fake_netmiko.seen if p["host"] == "192.0.2.66"]) == 1  # no retry
     params = next(p for p in fake_netmiko.seen if p["host"] == "192.0.2.1")
-    assert params["conn_timeout"] == 5 and params["read_timeout_override"] == 60
+    assert params["conn_timeout"] == 5 and "read_timeout_override" not in params
+    assert fake_netmiko.kwargs and all(k == {"read_timeout": 60} for k in fake_netmiko.kwargs)
     assert params["password"] == SECRET
     act = tmp_path / "CHG7"
     snap = Snapshot.load(act / "Pre_Checks")

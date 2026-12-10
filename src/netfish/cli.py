@@ -11,7 +11,9 @@
     netfish pre    -hf hosts.txt -u admin --platform iosxe --change CHG12345
     netfish post   -hf hosts.txt -u admin --platform iosxe --change CHG12345 --compare
     netfish compare --pre CHG12345/Pre_Checks --post CHG12345/Post_Checks
+    netfish pre    -hf hosts.csv -u admin --change CHG12345 --profile upgrade -b
     netfish reparse --snapshot CHG12345/Pre_Checks
+    netfish profiles list | features list | parsers list
     netfish --version
 
 Exit codes of learn/diff (see docs/exit-codes.md):
@@ -27,6 +29,7 @@ import argparse
 import json
 import logging
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -122,6 +125,15 @@ def _build() -> argparse.ArgumentParser:
 
     cli_activity.add_parsers(sub)
 
+    for noun, what in (("profiles", "activity profiles"), ("features", "learnable features"),
+                       ("parsers", "parsers per platform")):
+        np = sub.add_parser(noun, help=f"List {what}")
+        nsub = np.add_subparsers(dest="action", required=True)
+        nsub.add_parser("list", help=f"List {what}")
+        if noun == "profiles":
+            show = nsub.add_parser("show", help="Show a profile as YAML")
+            show.add_argument("name")
+
     rp = sub.add_parser("reparse", help="Re-run the parsers on a saved snapshot (offline)")
     rp.add_argument("--snapshot", "-s", required=True, type=Path, help="Snapshot directory")
     rp.add_argument("--output", "-o", type=Path,
@@ -170,6 +182,46 @@ def main(argv: list[str] | None = None) -> int:
         return int(ExitCode.INTERNAL_ERROR)
 
 
+def _list_things(args: argparse.Namespace) -> int:
+    if args.cmd == "profiles":
+        from .profiles import list_profiles, load_profile
+
+        if args.action == "show":
+            import yaml
+
+            prof = load_profile(args.name)
+            print(yaml.safe_dump(prof.model_dump(exclude_defaults=False), sort_keys=False))
+            return 0
+        rows: list[tuple[str, ...]] = [
+            (p.name, ",".join(p.platforms) or "any", ",".join(p.features) or "-",
+             str(len(p.all_commands())), "yes" if p.backup else "no", p.description)
+            for p in list_profiles()]
+        _table(("Profile", "Platforms", "Features", "Commands", "Backup", "Description"), rows)
+        return 0
+    if args.cmd == "features":
+        from .ops import get_feature, list_features
+
+        frows: list[tuple[str, ...]] = [(f, ", ".join(sorted(get_feature(f).commands)),
+                 "; ".join(sorted({c for cmds in get_feature(f).commands.values()
+                                   for c in cmds})))
+                for f in list_features()]
+        _table(("Feature", "Platforms", "Commands"), frows)
+        return 0
+    parsers = get_engine().list_parsers()
+    prows: list[tuple[str, ...]] = [
+        (os_name, cmd) for os_name, cmds in sorted(parsers.items()) for cmd in cmds]
+    _table(("Platform", "Command"), prows)
+    return 0
+
+
+def _table(header: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> None:
+    widths = [max(len(str(r[i])) for r in [header, *rows]) for i in range(len(header))]
+    for i, row in enumerate([header, *rows]):
+        print("  ".join(str(c).ljust(w) for c, w in zip(row, widths, strict=True)).rstrip())
+        if i == 0:
+            print("  ".join("-" * w for w in widths))
+
+
 def _confirm(question: str) -> bool:
     """Ask a yes/no question only when a person is at the terminal."""
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
@@ -180,19 +232,21 @@ def _confirm(question: str) -> bool:
         return False
 
 
-def _print_capture(snap: Any) -> None:
-    rows = [("Device", "OS", "Items", "Status")]
+def _print_capture(snap: Any, max_errors: int | None = None) -> None:
+    rows = []
     for name, rec in sorted(snap.records().items()):
         ok, total = rec.counts()
-        rows.append((name, rec.os or "-", f"{ok}/{total}", rec.status.value))
-    widths = [max(len(r[i]) for r in rows) for i in range(4)]
-    for i, row in enumerate(rows):
-        print("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
-        if i == 0:
-            print("  ".join("-" * w for w in widths))
-    for dev, errs in sorted(snap.errors.items()):
-        for what, err in errs.items():
-            print(f"  {dev}/{what}: {err}", file=sys.stderr)
+        backup = "-" if rec.backup is None else ("yes" if rec.backup.ok else "FAILED")
+        rows.append((name, rec.os or "-", f"{ok}/{total}", backup, str(len(rec.skipped)),
+                     rec.status.value))
+    _table(("Device", "OS", "Items", "Backup", "Skipped", "Status"), rows)
+    problems = [f"  {dev}/{what}: {err}" for dev, errs in sorted(snap.errors.items())
+                for what, err in errs.items()]
+    shown = problems if max_errors is None else problems[:max_errors]
+    for line in shown:
+        print(line, file=sys.stderr)
+    if len(shown) < len(problems):
+        print(f"  ... {len(problems) - len(shown)} more (see the log file)", file=sys.stderr)
 
 
 def _select(tbobj: Any, names: list[str]) -> list[Any]:
@@ -200,6 +254,9 @@ def _select(tbobj: Any, names: list[str]) -> list[Any]:
 
 
 def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
+    if args.cmd in ("profiles", "features", "parsers"):
+        return _list_things(args)
+
     if args.cmd == "reparse":
         from .assurance.storage import timestamped
         from .snapshot import reparse

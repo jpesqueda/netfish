@@ -1,0 +1,31 @@
+# Netfish activity profile: datacenter. Read-only commands only.
+name: datacenter
+description: 'Data center activity (NX-OS: vPC, port-channels, FEX, VXLAN)'
+platforms:
+- nxos
+backup: true
+commands:
+  nxos:
+  - show version
+  - show inventory
+  - show ip interface brief vrf all
+  - show interface
+  - show ip route summary vrf all
+  - show module
+  - show vlan brief
+  - show port-channel summary
+  - show spanning-tree summary
+  - command: show vpc
+    optional: true
+  - command: show vpc consistency-parameters global
+    optional: true
+  - command: show fex
+    optional: true
+  - command: show nve peers
+    optional: true
+  - command: show nve vni
+    optional: true
+  - command: show bgp l2vpn evpn summary
+    optional: true
+  - show cdp neighbors
+  - show environment

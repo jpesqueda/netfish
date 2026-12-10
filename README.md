@@ -108,6 +108,9 @@ netfish compare --change CHG12345                               # offline, any t
 netfish reparse --snapshot CHG12345/Pre_Checks                  # rerun parsers on saved raw output
 ```
 
+Add `--profile upgrade` (see `netfish profiles list`) to collect what a kind of change
+needs, and `-b` to save and compare the running configuration.
+
 Inventories can be TXT (`address` or `name address [platform]` per line) or CSV
 (`hostname,ip,platform`), or a testbed YAML with `-t`. Everything for one change lands in
 `CHG12345/` (`Pre_Checks`, `Post_Checks`, `Diffs`, `Logs`). See
