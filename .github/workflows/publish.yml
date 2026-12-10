@@ -1,20 +1,65 @@
-name: Publish
+name: Release
 
-# Publica en PyPI con Trusted Publishing (OIDC), sin tokens guardados.
-# Configuración previa: ver la sección "Publicar en PyPI" del README.
+# Publica solo: en cada push a main lee la versión de pyproject.toml y, si aún no
+# existe el tag v<versión>, corre los tests, crea el tag y la Release de GitHub y
+# sube el paquete a PyPI con Trusted Publishing (OIDC, sin tokens).
+#
+# Para sacar una versión nueva basta con subir `version` en pyproject.toml (y
+# __version__ en src/netfish/__init__.py), añadir su sección al CHANGELOG y hacer
+# merge a main.
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      target:
-        description: "Destino"
-        type: choice
-        options: [testpypi, pypi]
-        default: testpypi
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        shell: bash
+        run: |
+          version=$(python3 -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          init=$(python3 -c "import re;print(re.search(r'__version__ = \"([^\"]+)\"', open('src/netfish/__init__.py').read()).group(1))")
+          if [ "$version" != "$init" ]; then
+            echo "::error::pyproject.toml ($version) y __version__ ($init) no coinciden"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "El tag v$version ya existe: nada que publicar."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Versión nueva: v$version"
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest
+
   build:
+    needs: [check, test]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,25 +74,8 @@ jobs:
           name: dist
           path: dist/
 
-  publish-testpypi:
-    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
-    needs: build
-    runs-on: ubuntu-latest
-    environment: testpypi
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: dist
-          path: dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          repository-url: https://test.pypi.org/legacy/
-
   publish-pypi:
-    if: github.event_name == 'release' || inputs.target == 'pypi'
-    needs: build
+    needs: [check, build]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -58,3 +86,32 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    needs: [check, publish-pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Crear tag y Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          # Notas: la sección de esta versión en CHANGELOG.md, o notas automáticas.
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" {on=1; next}
+            on && /^## \[/ {exit}
+            on {print}
+          ' CHANGELOG.md > notes.md || true
+          if [ -s notes.md ]; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
+          gh release create "v$VERSION" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "Netfish $VERSION" \
+            "${notes[@]}"
