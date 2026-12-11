@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netfish"
-version = "0.1.0"
-description = "Framework de automatización y pruebas de red tipo pyATS/Genie, 100% nativo en Windows: testbed, conexiones, parsers, learn, diff y runner."
+version = "0.2.0"
+description = "Network change assurance and test automation, 100% native on Windows: PRE/POST snapshots, validation, reports, golden baselines, parsers, learn and a test runner."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
 authors = [{ name = "jpesqueda" }]
-keywords = ["network", "automation", "parser", "cisco", "f5", "arista", "netdevops", "windows", "genie", "pyats", "testbed", "netmiko", "scrapli"]
+keywords = ["network", "automation", "change-assurance", "pre-post-checks", "parser", "cisco", "f5", "arista", "netdevops", "windows", "genie", "pyats", "testbed", "netmiko", "scrapli"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Telecommunications Industry",

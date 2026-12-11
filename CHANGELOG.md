@@ -1,157 +1,90 @@
 # Changelog
 
-Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
-[Semantic Versioning](https://semver.org/lang/es/).
+Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+[Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-11
 
-Network Change Assurance (0.2.0), phase 1: core reliability.
-
-### Fixed
-- A failed capture can no longer be reported as "no changes". `compare()` only diffs
-  items captured successfully on both sides; failures, partial features and devices or
-  items missing on one side are listed in `ComparisonReport.issues`.
-- `netfish learn` and `netfish diff` no longer exit with 0 when devices failed to connect
-  or both snapshots are empty.
-- Saving a snapshot over an existing directory no longer leaves files from the previous
-  snapshot that `Snapshot.load()` would then pick up.
-- Device, feature and command names can no longer write outside the snapshot directory
-  (path traversal); Windows reserved names (`CON`, `NUL`...) and case collisions are handled.
-- Scrapli responses flagged as failed (`% Invalid input`...) now raise `CommandError`.
+Network Change Assurance: PRE/POST change activities with validation, reports and golden
+baselines, without false positives. Upgrade notes: [docs/migration-0.2.md](docs/migration-0.2.md).
 
 ### Added
-- `netfish.status`: `CaptureStatus`, `ResultStatus` and `ExitCode`.
-- Snapshot manifest schema v2: UUID, netfish version, change ID, expected/connected/failed
-  devices, per-item status and duration, SHA-256 checksums verified before comparing.
-- Atomic snapshot writes; `Snapshot.save(overwrite=...)`.
-- `netfish learn --workers/-w`, `--overwrite`, `--timestamp`, `--change`;
-  interactive confirmation before overwriting; per-device status table.
-- `netfish diff --no-verify`; `netfish --version`.
-- Exceptions `AuthenticationError`, `ConnectionTimeoutError`, `CommandError`,
-  `CommandTimeoutError`, `SnapshotError`, `SnapshotExistsError`, `SnapshotIntegrityError`
-  (connection/command ones subclass `DeviceConnectionError`).
-- Mock backend failure simulation: `fail_auth`, `fail_timeout`, `timeout_commands`.
-- `docs/exit-codes.md`.
-
-Phase 2: PRE/POST activities.
-
-- `netfish pre`, `netfish post [--compare]` and `netfish compare` with the
-  `<CHANGE>/Pre_Checks|Post_Checks|Diffs|Logs` layout. Devices from `-ho/--host`,
-  `-hf/--host-file` (TXT or CSV) or `-t/--testbed`; `--platform`, `-cf/--command-file`,
-  `--conn-timeout`, `--timeout`, `--retries`, `--backend`, `--dry-run`.
-- `netfish.inventory`: TXT/CSV inventories validated before connecting (addresses,
-  hostnames, duplicates, unsupported platforms, all reported at once).
-- Credentials for inventories: interactive prompt, `NETFISH_PASSWORD`
-  (`NETFISH_ENABLE_PASSWORD`), or `-p` with a warning. Never written to snapshots or logs.
-- Only read-only commands (`show`, `display`, `dir`, `ping`, `traceroute`,
-  `tmsh show/list`) are accepted in snapshots.
-- Raw output of every command behind a feature is saved (`<device>/raw/`), even when its
-  parser fails. `netfish reparse` / `netfish.snapshot.reparse()` rebuild features offline
-  into a new snapshot and never modify the original.
-- Connection retries with exponential backoff (`take_snapshot(retries=, backoff=)`);
-  authentication errors are never retried.
-- Log files per activity step with secret redaction (`netfish.logging_setup`).
-
-Phase 2b: profiles and configuration backups.
-
-- `netfish.profiles`: 17 built-in activity profiles (`full`, `upgrade`, `reload`, `routing`,
-  `switching`, `interface`, `vlan`, `bgp`, `ospf`, `tacacs`, `aaa`, `datacenter`, `vpc`,
-  `vxlan`, `health`, `config`, `custom`) with per-platform read-only commands for IOS,
-  IOS-XE, NX-OS and EOS. `--profile NAME|FILE.yaml`; profiles are schema-validated
-  before connecting. Optional commands rejected by a device and features not supported on
-  its platform are *skipped* (listed per device), not failed. Profile commands are saved as
-  evidence and not diffed unless `compare: true`.
-- `-b/--backup` and `--backup-timeout` (600 s): running configuration saved in the snapshot
-  (`<device>/backup/running-config.txt`) and compared line by line, ignoring volatile header
-  lines (`Current configuration`, `Last configuration change`, `!Time:` ...).
-- `--timeout` is applied per command (Netmiko `read_timeout`, Scrapli `timeout_ops`) via
-  `Device.command_kwargs`; `take_snapshot(command_timeout=, backup_timeout=)`.
-- `netfish profiles list|show`, `netfish features list`, `netfish parsers list`.
-- Per-item collection failures are logged at INFO (log file) instead of WARNING (console).
-
-Phase 4: validation rules and expected changes.
-
-- `netfish.validation`: YAML rules with 20 operators (`equals`, `not_equals`,
-  `greater_than`, `less_than`, `greater_or_equal`, `less_or_equal`, `contains`,
-  `not_contains`, `exists`, `not_exists`, `regex`, `unchanged`, `added`, `removed`,
-  `increased`, `decreased`, `delta`, `percentage_delta`, `subset`, `superset`) from a closed
-  table (no `eval`); path selection with `*` wildcards, `where` filters, device and
-  platform filters, `severity`, `optional`; counter reset/rollover handling.
-- Expected changes YAML (`{before, after}`, `added`/`removed`, running-config lines).
-  Differences are classified EXPECTED / CHANGE / WARNING / FAIL with a policy and
-  critical paths; a declared change that did not happen is FAIL; missing data is PARTIAL.
-- `netfish validate` and `netfish post --validate -r rules.yaml -e expected.yaml`
-  (`--strict`, `--json`); results in `<CHANGE>/Validations/` and `Logs/validation.log`.
-- `docs/validation.md`, `examples/change/rules.yaml`, `examples/change/expected.yaml`.
-- `netfish post --wait-convergence` (`--convergence-interval`, `--convergence-timeout`,
-  `--convergence-attempts`): collects again until the validation passes; every attempt and
-  its validation are kept in `<CHANGE>/Convergence/<UTC timestamp>/`.
-
-Phase 5: reports.
-
-- `netfish report` (`--change` or `-s/--pre`, `-F json,html,xlsx,junit`, `--dest`,
-  `--title`, `--validation`) and `netfish post --report FORMATS`. Files in
-  `<CHANGE>/Reports/`; the exit code is the activity's.
-- `netfish.reports`: one report model, rendered as JSON, a self-contained HTML page (no
-  JavaScript or external resources, CSP, escaped values), Excel (new `excel` extra,
-  formula-injection safe) and JUnit XML. Secrets are masked in every format.
-- Validation JSON files record the PRE and POST snapshot IDs; a report only includes a
-  validation of the same POST snapshot.
-- `docs/reports.md`.
-
-Phase 6: golden snapshots.
-
-- `netfish golden create|list|compare|export|import|delete` and
-  `netfish.assurance.golden.GoldenStore`: named baselines in `--store`,
-  `$NETFISH_GOLDEN_DIR` or `~/.netfish/golden`. Only complete, verified snapshots become
-  goldens (unless `--allow-partial`); imports are checked for path traversal, links, size
-  and integrity; deletes need confirmation or `--yes`.
-- `docs/golden.md`.
-
-Phase 3: native NX-OS parsers.
-
-- Native NX-OS parsers for `show version`, `show interface brief`,
-  `show ip interface brief [vrf all]`, `show ip route [vrf all]`,
-  `show bgp vrf all all summary` (and `show ip bgp summary`), `show ip ospf neighbors`,
-  `show vlan`, `show ip arp [vrf all]` and `show access-lists`. All NX-OS features
-  (`interface`, `platform`, `routing`, `bgp`, `ospf`, `vlan`, `arp`, `acl`) now work without
-  Genie, including on Windows. Genie stays optional.
-- `interface` and `platform` support NX-OS.
-- On the sample outputs, `arp`, `bgp`, `ospf` and `routing` built from the native parsers
-  equal the ones built from Genie's parsers (checked when Genie is installed). For `vlan`
-  and `acl` the native result differs on purpose: Genie reads the `suspend` status of a
-  VLAN without ports as a port named `pend`, and drops named ports such as `eq bgp`.
-- `docs/support-matrix.md`.
-
-Learn features (#2).
-
-- Features `routing`, `bgp`, `ospf`, `vlan`, `arp` y `acl` para `device.learn()`
-  en IOS-XE/IOS y EOS (parsers nativos) y NX-OS (parsers de Genie).
-- Parsers nativos IOS-XE compatibles con Genie: `show ip route`, `show ip bgp summary`,
-  `show ip ospf neighbor`, `show vlan brief`, `show ip arp` y `show access-lists`.
-- Parsers nativos EOS: `show ip route`, `show ip bgp summary`, `show ip ospf neighbor`,
-  `show vlan`, `show ip arp` y `show ip access-lists`.
-- `Feature.learn(outputs=...)` usa los parsers de Genie cuando no hay parser nativo.
-
-Unicon-style sessions (#1).
-
-- `netfish.session`: sesiones CLI con máquina de estados (estilo Unicon, diseño propio):
-  detección de prompt, `enable`/`disable`/`goto`, diálogos (`Dialog`, `Statement`),
-  detección de errores, paginado, `learn_hostname`.
-- Backend `native` sobre SSH (Paramiko, extra `ssh`) o Telnet propio (sin `telnetlib`),
-  con consola por terminal server (`console: true`).
-- `Device.reload()` con respuestas automáticas y reconexión (consola o SSH).
-- Conexiones HA con `a`/`b`: roles activo/standby y `Device.switchover()`.
-- `Device.execute(..., reply=...)`, `Device.state`, `Device.reconnect()`, `connect(retries=)`.
-- Sesión con estados también sobre Netmiko (`reply=`, `enable()`, `reload()`).
-- Mock con `simulate`: equipo y chasis HA simulados para probar todo sin red.
+- Change activities: `netfish pre`, `netfish post [--compare]`, `netfish compare` and the
+  `<CHANGE>/Pre_Checks|Post_Checks|Diffs|Validations|Convergence|Reports|Logs` layout.
+  Devices come from `-ho/--host`, `-hf/--host-file` (TXT or CSV, validated before
+  connecting) or `-t/--testbed`. Options: `--platform`, `-cf/--command-file`,
+  `--workers` (20), `--conn-timeout`, `--timeout` (per command), `--backup-timeout`,
+  `--retries`, `--backend` and `--dry-run`.
+- Credentials for inventories from a prompt, `NETFISH_PASSWORD` /
+  `NETFISH_ENABLE_PASSWORD`, or `-p` with a warning. Credentials are never written to
+  snapshots, logs or reports. Log files are written per step, with secrets masked.
+- Status model (`netfish.status`): `CaptureStatus` (SUCCESS, PARTIAL, CONNECTION_ERROR,
+  AUTHENTICATION_ERROR, COMMAND_ERROR, PARSE_ERROR, UNSUPPORTED, MISSING_DATA, TIMEOUT),
+  `ResultStatus` (PASS, EXPECTED, CHANGE, WARNING, FAIL, ERROR, PARTIAL, SKIP,
+  UNSUPPORTED) and `ExitCode` (0 pass, 1 changes or failure, 2 invalid input,
+  3 collection failure, 4 incomplete data, 5 internal error). See
+  `docs/exit-codes.md`.
+- Snapshot schema v2: UUID, schema and netfish versions, change ID, per-item status and
+  duration, SHA-256 checksums verified before comparing, and atomic writes. Snapshots
+  from 0.1.x still load.
+- The raw output of every command behind a feature is saved, even when parsing fails.
+  `netfish reparse` / `reparse()` rebuild a snapshot offline into a new one.
+- Connection retries with exponential backoff. Authentication errors are never retried.
+- 17 activity profiles (`netfish profiles list|show`, `--profile NAME|FILE`), with
+  read-only, per-platform commands. Unsupported features and rejected optional commands
+  are reported as skipped, not as failures.
+- Running-configuration backups (`-b`), compared line by line while ignoring volatile
+  header lines.
+- Validation (`netfish validate`, `post -r rules.yaml -e expected.yaml`, `--strict`):
+  - 20 operators from a closed table (no `eval`), with paths, wildcards, `where` filters
+    and device/platform filters;
+  - handling of counter resets and rollovers;
+  - expected changes, a policy for unexpected changes, and critical paths.
+- `post --wait-convergence` (`--convergence-interval|timeout|attempts`) keeps every
+  attempt as evidence.
+- Reports (`netfish report`, `post --report`):
+  - JSON;
+  - a self-contained HTML page with no JavaScript, a CSP and escaped values;
+  - Excel, through the new `excel` extra, safe against formula injection;
+  - JUnit XML.
+  Secrets are masked in every format.
+- Golden snapshots (`netfish golden create|list|compare|export|import|delete`). Imports
+  are checked for path traversal, links, size and integrity.
+- Stateful CLI sessions (`netfish.session`, own design inspired by Unicon):
+  - prompt detection, `enable`/`disable`/`goto`, dialogs, error detection and paging;
+  - a `native` backend over SSH (`ssh` extra) or Telnet, including terminal-server
+    consoles;
+  - `Device.reload()`, HA `switchover()`, `execute(reply=)`, and `connect(retries=)`;
+  - a simulated device in the mock backend.
+- Features `routing`, `bgp`, `ospf`, `vlan`, `arp` and `acl` for IOS/IOS-XE, EOS and
+  NX-OS; `interface` and `platform` for NX-OS. All parsers are native, so Genie is not
+  needed. On the sample outputs, the NX-OS `arp`, `bgp`, `ospf` and `routing` features
+  equal the Genie-based result. See `docs/support-matrix.md`.
+- `netfish features list`, `netfish parsers list`, `netfish --version`, and
+  `learn --workers/--overwrite/--timestamp/--change`.
+- Mock failure simulation: `fail_auth`, `fail_timeout` and `timeout_commands`.
+- Docs: `docs/exit-codes.md`, `validation.md`, `reports.md`, `golden.md`,
+  `support-matrix.md`, `migration-0.2.md`. The README is now in English.
 
 ### Changed
-- Exit codes of `learn` and `diff` follow the table in `docs/exit-codes.md` (3 = collection
-  failure, 4 = incomplete). `exec` and `run` are unchanged.
-- `Snapshot.save()` raises `SnapshotExistsError` instead of writing into an existing snapshot.
-- `take_snapshot()` default parallelism is 20 workers (was 8) and is configurable.
-- Comparison and `learn` console output is in English.
+- `learn` and `diff` use the new exit codes: 3 for a collection failure and 4 for
+  incomplete data. `exec` and `run` are unchanged.
+- `compare()` only diffs items captured successfully on both sides. Everything else is
+  listed in `ComparisonReport.issues`, and the status is PARTIAL or ERROR.
+- `Snapshot.save()` raises `SnapshotExistsError` on an existing snapshot unless
+  `overwrite=True` is given.
+- `take_snapshot()` uses 20 workers by default (was 8).
+- `CommandError` is now a subclass of `DeviceConnectionError`. The mock backend raises it
+  for a command with no recorded output.
+- Console output of `learn`, `diff` and the new commands is in English.
+
+### Fixed
+- A failed capture is no longer reported as "no changes". In 0.1.0, `learn` and `diff`
+  exited with 0 even when every device failed to connect.
+- Saving over an existing snapshot no longer leaves stale files behind.
+- Device, feature and command names can no longer write outside the snapshot folder.
+  Windows reserved names and case collisions are handled.
+- Scrapli responses flagged as failed now raise `CommandError`.
 
 ## [0.1.0] - 2026-12-09
 
