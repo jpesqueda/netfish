@@ -1,0 +1,7 @@
+Switch/Stack Mac Address : 00a3.d144.1a00 - Local Mac Address
+Mac persistency wait time: Indefinite
+                                             H/W   Current
+Switch#   Role    Mac Address     Priority Version  State
+-------------------------------------------------------------
+*1       Active   00a3.d144.1a00     15     V02     Ready
+ 2       Standby  00a3.d144.2b00     14     V02     Ready

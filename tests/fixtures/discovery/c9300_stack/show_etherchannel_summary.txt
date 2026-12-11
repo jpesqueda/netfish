@@ -1,0 +1,9 @@
+Flags:  D - down        P - bundled in port-channel
+        I - stand-alone s - suspended
+
+Number of channel-groups in use: 1
+Number of aggregators:           1
+
+Group  Port-channel  Protocol    Ports
+------+-------------+-----------+-----------------------------------------------
+1      Po1(SU)         LACP      Gi1/1/1(P)  Gi2/1/1(P)

@@ -29,6 +29,8 @@ OS_TO_NETMIKO: dict[str, str] = {
     "eos": "arista_eos",
     "junos": "juniper_junos",
     "f5": "f5_tmsh",
+    "fortios": "fortinet",
+    "panos": "paloalto_panos",
     "linux": "linux",
 }
 

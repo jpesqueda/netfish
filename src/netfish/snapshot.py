@@ -34,7 +34,7 @@ import logging
 import threading
 import time
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -245,6 +245,8 @@ class Snapshot:
     identities: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: device -> discovery record (method, driver, score, status, ...)
     discovery: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: device -> capability -> {state, level, source, evidence}
+    capabilities: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: set by :meth:`load`
     integrity: IntegrityReport | None = None
 
@@ -387,6 +389,7 @@ class Snapshot:
             "evidence_only": sorted(self.evidence_only),
             "identities": self.identities,
             "discovery": self.discovery,
+            "capabilities": self.capabilities,
             "captures": {d: r.to_dict() for d, r in sorted(recs.items())},
             "layout": layout,
             # 0.1.x compatible keys
@@ -484,6 +487,7 @@ class Snapshot:
             evidence_only=list(manifest.get("evidence_only", [])),
             identities=dict(manifest.get("identities") or {}),
             discovery=dict(manifest.get("discovery") or {}),
+            capabilities=dict(manifest.get("capabilities") or {}),
             captures={d: DeviceCapture.from_dict(d, r)
                       for d, r in manifest.get("captures", {}).items()},
         )
@@ -559,6 +563,7 @@ def take_snapshot(
     backup: bool | None = None,
     command_timeout: float | None = None,
     backup_timeout: float | None = None,
+    detect_capabilities: bool | None = None,
 ) -> Snapshot:
     """Learn ``features`` and capture ``commands`` on one or more devices, in parallel.
 
@@ -575,6 +580,14 @@ def take_snapshot(
     ``command_timeout`` / ``backup_timeout`` (seconds) are passed to backends
     that support a per-command timeout (Netmiko ``read_timeout``, Scrapli
     ``timeout_ops``).
+
+    ``detect_capabilities`` (default: when the profile has commands with
+    ``requires``) runs the read-only capability detection on each device right
+    after connecting, and selects the profile commands accordingly: a command
+    whose required capability is DISABLED / NOT_CONFIGURED / UNSUPPORTED is
+    skipped as not applicable; one whose capability is unknown runs as optional.
+    Devices whose discovery failed (``Device.discovery_error``) are recorded
+    with that status and never contacted.
 
     ``retries`` reconnects after a connection error or timeout, waiting
     ``backoff * 2**attempt`` seconds (capped at 30 s). Authentication errors are
@@ -593,7 +606,11 @@ def take_snapshot(
     prof = load_profile(profile) if isinstance(profile, str) else profile
     devices = [target] if isinstance(target, Device) else list(target)
     user_feats = list(dict.fromkeys(features))
-    feats = list(dict.fromkeys([*user_feats, *(prof.features if prof else [])]))
+    feats = list(dict.fromkeys([*user_feats, *(prof.features if prof else []),
+                                *(prof.optional_features if prof else [])]))
+    optional_feats = set(prof.optional_features if prof else []) - set(user_feats)
+    want_caps = bool(prof and prof.needs_capabilities) if detect_capabilities is None \
+        else detect_capabilities
     user_cmds = list(dict.fromkeys(commands))
     do_backup = bool(prof.backup) if backup is None and prof else bool(backup)
     expected_cmds = list(dict.fromkeys([*user_cmds, *(prof.all_commands() if prof else [])]))
@@ -608,7 +625,8 @@ def take_snapshot(
     lock = threading.Lock()
     started = time.perf_counter()
 
-    def plan(dev: Device) -> tuple[list[str], list[tuple[str, bool]], list[str]]:
+    def plan(dev: Device, caps: Mapping[str, Any] | None = None
+             ) -> tuple[list[str], list[tuple[str, bool]], list[str]]:
         """(features, [(command, optional)], skipped) for one device."""
         skipped: list[str] = []
         dev_feats = list(user_feats)
@@ -619,7 +637,7 @@ def take_snapshot(
             skipped.append(f"profile {prof.name}: platform {dev.os!r} not in "
                            f"{', '.join(prof.platforms)}")
             return dev_feats, dev_cmds, skipped
-        for f in prof.features:
+        for f in [*prof.features, *prof.optional_features]:
             if f in dev_feats:
                 continue
             try:
@@ -630,13 +648,33 @@ def take_snapshot(
             dev_feats.append(f)
         known = {c for c, _ in dev_cmds}
         for item in prof.commands_for(dev.os):
-            if item.command not in known:
+            if item.command in known:
+                continue
+            decision = select_command(item, dev, caps or {})
+            if decision is None:
                 dev_cmds.append((item.command, item.optional))
+            elif decision.startswith("optional:"):
+                dev_cmds.append((item.command, True))
+            else:
+                skipped.append(f"command {item.command!r}: {decision}")
         return dev_feats, dev_cmds, skipped
 
     def work(dev: Device) -> None:
         t0 = time.perf_counter()
-        dev_feats, dev_cmds, skipped = plan(dev)
+        with lock:
+            if dev.discovery:
+                snap.discovery[dev.name] = dict(dev.discovery)
+            if dev.identity:
+                snap.identities[dev.name] = dict(dev.identity)
+        if dev.discovery_error is not None:
+            status, message = dev.discovery_error
+            rec = DeviceCapture(name=dev.name, os=dev.os, connect_status=status,
+                                error=message, duration=time.perf_counter() - t0)
+            with lock:
+                snap.captures[dev.name] = rec
+                snap.errors[dev.name] = {"connect": message}
+            return
+        dev_feats, dev_cmds, skipped = plan(dev, dev.capabilities)
         rec = DeviceCapture(name=dev.name, os=dev.os, skipped=skipped)
         feat_data: dict[str, dict[str, Any]] = {}
         cmd_data: dict[str, str] = {}
@@ -664,8 +702,21 @@ def take_snapshot(
             saved_kwargs = dict(dev.command_kwargs)
             if timeout_kw and command_timeout:
                 dev.command_kwargs[timeout_kw] = command_timeout
+            if want_caps:
+                caps = _device_capabilities(dev)
+                with lock:
+                    snap.capabilities[dev.name] = caps
+                dev_feats, dev_cmds, skipped = plan(dev, caps)
+                rec.skipped = skipped
             for f in dev_feats:
-                rec.features[f] = _learn_feature(dev, f, feat_data, errors, raw_data)
+                item = _learn_feature(dev, f, feat_data, errors, raw_data)
+                if f in optional_feats and item.status in (*COMMAND_REJECTIONS,
+                                                           CaptureStatus.MISSING_DATA):
+                    errors.pop(f, None)
+                    rec.skipped.append(f"feature {f}: not available on the device "
+                                       f"(optional, {item.status.value})")
+                    continue
+                rec.features[f] = item
             for c, optional in dev_cmds:
                 item = _run_command(dev, c, cmd_data, errors)
                 # only "the device does not know this command" is skipped; an
@@ -703,6 +754,57 @@ def take_snapshot(
             list(pool.map(work, devices))
     snap.duration = time.perf_counter() - started
     return snap
+
+
+def select_command(item: Any, dev: Device, caps: Mapping[str, Any]) -> str | None:
+    """Decide whether a profile command applies to ``dev``.
+
+    Returns None (run as declared), ``"optional: <why>"`` (run, but a rejection
+    is a skip) or the reason it is not applicable (skip).
+    """
+    from fnmatch import fnmatchcase
+
+    from .capabilities import NOT_APPLICABLE, CapabilityState, as_states
+
+    ident = dev.identity or {}
+    model = str(ident.get("model") or dev.custom.get("model") or "")
+    family = str(ident.get("family") or dev.custom.get("family") or "")
+    if item.models and not (model and any(fnmatchcase(model.lower(), m.lower())
+                                          for m in item.models)):
+        return f"not applicable: model {model or 'unknown'} not in {', '.join(item.models)}"
+    if item.families and not (family and any(fnmatchcase(family.lower(), f.lower())
+                                             for f in item.families)):
+        return (f"not applicable: family {family or 'unknown'} not in "
+                f"{', '.join(item.families)}")
+    if not item.requires:
+        return None
+    states = as_states({k: v for k, v in caps.items() if k in item.requires})
+    for cap in item.requires:
+        state = states.get(cap)
+        if state in NOT_APPLICABLE:
+            return f"not applicable: capability {cap} is {state.value}"
+    if all(states.get(c) is CapabilityState.ENABLED for c in item.requires):
+        return None
+    unknown = [c for c in item.requires if states.get(c) is not CapabilityState.ENABLED]
+    return f"optional: capability unknown ({', '.join(unknown)})"
+
+
+def _device_capabilities(dev: Device) -> dict[str, Any]:
+    """Capabilities of a connected device: known ones, else detected now (read-only)."""
+    if dev.capabilities:
+        return dict(dev.capabilities)
+    from types import SimpleNamespace
+
+    from .capabilities import detect_capabilities as detect
+
+    ident = SimpleNamespace(**(dev.identity or {})) if dev.identity else None
+    try:
+        caps = detect(dev.os, ident, run=lambda c: str(dev.execute(c)))
+    except Exception as exc:  # detection must never break the capture
+        log.info("%s: capability detection failed: %s", dev.name, exc)
+        return {}
+    dev.capabilities = {k: v.to_dict() for k, v in caps.items()}
+    return dict(dev.capabilities)
 
 
 def _connect_with_retries(dev: Device, retries: int, backoff: float) -> None:

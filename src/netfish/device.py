@@ -58,6 +58,13 @@ class Device:
         self.engine: ParserEngine | None = None  # None -> motor global
         #: default keyword arguments for every ``execute()`` (e.g. a command timeout)
         self.command_kwargs: dict[str, Any] = {}
+        #: 0.3.0 discovery data, when the platform was discovered / looked up
+        self.discovery: dict[str, Any] | None = None
+        self.identity: dict[str, Any] | None = None
+        #: capability -> state dict (see netfish.capabilities), when known
+        self.capabilities: dict[str, Any] = {}
+        #: (CaptureStatus, message) when discovery failed: the device is not contacted
+        self.discovery_error: tuple[Any, str] | None = None
 
     def __repr__(self) -> str:
         state = "connected" if self.connected else "disconnected"

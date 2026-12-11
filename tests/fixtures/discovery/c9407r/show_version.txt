@@ -1,0 +1,22 @@
+Cisco IOS XE Software, Version 17.09.04a
+Cisco IOS Software [Cupertino], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.9.4a, RELEASE SOFTWARE (fc3)
+Technical Support: http://www.cisco.com/techsupport
+Copyright (c) 1986-2023 by Cisco Systems, Inc.
+
+ROM: IOS-XE ROMMON
+BOOTLDR: System Bootstrap, Version 17.6.1r[FC2], RELEASE SOFTWARE (P)
+
+DIST-SW01 uptime is 30 weeks, 1 day, 2 hours, 3 minutes
+Uptime for this control processor is 30 weeks, 1 day, 2 hours, 6 minutes
+System returned to ROM by SSO Switchover
+System image file is "bootflash:packages.conf"
+Last reload reason: Reload Command
+
+cisco C9407R (X86) processor (revision V01) with 1868960K/6147K bytes of memory.
+Processor board ID FXS2250Q0CD
+96 Gigabit Ethernet interfaces
+8 Ten Gigabit Ethernet interfaces
+2048K bytes of non-volatile configuration memory.
+15999072K bytes of physical memory.
+
+Configuration register is 0x2102

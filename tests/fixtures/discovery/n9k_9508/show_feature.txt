@@ -1,0 +1,7 @@
+Feature Name          Instance  State
+--------------------  --------  --------
+bgp                    1          enabled
+lacp                   1          enabled
+nve                    1          disabled
+ospf                   1          enabled
+vpc                    1          disabled

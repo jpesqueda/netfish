@@ -1,0 +1,20 @@
+Cisco Nexus Operating System (NX-OS) Software
+TAC support: http://www.cisco.com/tac
+Copyright (C) 2002-2024, Cisco and/or its affiliates.
+All rights reserved.
+
+Software
+  BIOS: version 07.69
+  NXOS: version 10.3(5) [Maintenance Release]
+  BIOS compile time:  04/08/2021
+  NXOS image file is: bootflash:///nxos64-cs.10.3.5.M.bin
+  NXOS compile time:  3/1/2024 12:00:00 [03/01/2024 20:00:00]
+
+Hardware
+  cisco Nexus9000 C93180YC-FX chassis
+  Intel(R) Xeon(R) CPU D-1526 @ 1.80GHz with 24569968 kB of memory.
+  Processor Board ID FDO23450ABC
+
+  Device name: DC-NX01
+  bootflash:   115805708 kB
+Kernel uptime is 45 day(s), 6 hour(s), 7 minute(s), 8 second(s)

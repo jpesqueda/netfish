@@ -1,0 +1,21 @@
+Cisco IOS XE Software, Version 17.06.06a
+Cisco IOS Software [Bengaluru], ISR Software (X86_64_LINUX_IOSD-UNIVERSALK9-M), Version 17.6.6a, RELEASE SOFTWARE (fc2)
+Technical Support: http://www.cisco.com/techsupport
+Copyright (c) 1986-2023 by Cisco Systems, Inc.
+
+ROM: 16.12(2r)
+
+WAN-RTR01 uptime is 2 years, 3 weeks, 1 day, 5 hours, 12 minutes
+Uptime for this control processor is 2 years, 3 weeks, 1 day, 5 hours, 15 minutes
+System returned to ROM by PowerOn
+System image file is "bootflash:isr4300-universalk9.17.06.06a.SPA.bin"
+Last reload reason: PowerOn
+
+cisco ISR4331/K9 (1RU) processor with 1795979K/6147K bytes of memory.
+Processor board ID FDO21520XYZ
+Router operating mode: Autonomous
+3 Gigabit Ethernet interfaces
+32768K bytes of non-volatile configuration memory.
+4194304K bytes of physical memory.
+
+Configuration register is 0x2102

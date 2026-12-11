@@ -229,7 +229,10 @@ def _collection_args(p: argparse.ArgumentParser) -> None:
     src.add_argument("-t", "--testbed", type=Path, help="Testbed YAML")
     p.add_argument("-d", "--devices", nargs="*", default=[],
                    help="Only these devices of the inventory/testbed")
-    p.add_argument("--platform", help="Platform for records without one (iosxe, nxos, ios, ...)")
+    p.add_argument("--platform",
+                   help="Platform for records without one (iosxe, nxos, ios, ...). Default: "
+                        "detect it automatically (discovery cache, then SSHDetect verified "
+                        "with show version)")
     cred = p.add_argument_group("credentials")
     cred.add_argument("-u", "--username", help="Username (inventory files and --host)")
     cred.add_argument("-p", "--password",
@@ -270,6 +273,9 @@ def _collection_args(p: argparse.ArgumentParser) -> None:
                      help="Connection library for inventory files (default: netmiko)")
     run.add_argument("--dry-run", action="store_true",
                      help="Validate inputs and show the plan without connecting")
+    from .cli_discovery import cache_args
+
+    cache_args(p)
 
 
 def _positive(value: str) -> int:
@@ -409,13 +415,15 @@ def _password(args: argparse.Namespace) -> str | None:
                        "or -p")
 
 
-def _devices(args: argparse.Namespace) -> list[Any]:
+def _devices(args: argparse.Namespace, pre_platforms: dict[str, str] | None = None
+             ) -> list[Any]:
     from . import inventory
     from .testbed import load
 
     sources = sum(bool(x) for x in (args.host, args.host_file, args.testbed))
     if sources != 1:
         raise TestbedError("give exactly one of -ho/--host, -hf/--host-file or -t/--testbed")
+    password: str | None = None
     if args.testbed:
         if args.username or args.password:
             raise TestbedError("-u/-p are not used with -t: put credentials in the testbed")
@@ -426,7 +434,7 @@ def _devices(args: argparse.Namespace) -> list[Any]:
         else:
             hosts = [h.strip() for item in args.host for h in item.split(",") if h.strip()]
             records = inventory.parse_txt("\n".join(hosts), "--host")
-        records = inventory.validate(records, platform=args.platform)
+        records = inventory.validate(records, platform=args.platform, require_platform=False)
         if not args.username:
             raise TestbedError("-u/--username is required with an inventory file or --host")
         settings = _backend_settings(args)
@@ -437,7 +445,30 @@ def _devices(args: argparse.Namespace) -> list[Any]:
     devices = [tb[n] for n in args.devices] if args.devices else list(tb)
     if not devices:
         raise TestbedError("no devices selected")
+    if not args.dry_run:
+        from .cli_discovery import resolve_devices
+
+        devices = resolve_devices(
+            devices, username=args.username, password=password,
+            platform=args.platform, args=args, workers=args.workers,
+            conn_timeout=args.conn_timeout, pre_platforms=pre_platforms)
     return devices
+
+
+def _pre_platforms(args: argparse.Namespace, activity: Any, pre_dir: Path | None
+                   ) -> dict[str, str]:
+    """Platforms recorded in the PRE snapshot: POST reuses the PRE identities."""
+    from .snapshot import Snapshot
+
+    path = pre_dir or (activity.latest("pre") if activity.snapshots("pre") else None)
+    if path is None:
+        return {}
+    try:
+        pre = Snapshot.load(path)
+    except SnapshotError as exc:
+        log.warning("PRE snapshot %s not reusable for platforms: %s", path, exc)
+        return {}
+    return {d: r.os for d, r in pre.records().items() if r.os and r.connected}
 
 
 def _backend_settings(args: argparse.Namespace) -> dict[str, Any]:
@@ -499,7 +530,8 @@ def _collect(args: argparse.Namespace) -> int:
                                ">= 0 and --convergence-timeout > 0")
     if phase == "post" and (args.compare or validating):
         pre_dir = args.pre or activity.latest("pre")  # fail early if there is no PRE
-    devices = _devices(args)
+    devices = _devices(args, _pre_platforms(args, activity, pre_dir) if phase == "post"
+                       else None)
 
     _banner(f"NETFISH {phase.upper()} SNAPSHOT")
     all_features = list(dict.fromkeys([*features, *(profile.features if profile else [])]))
@@ -511,7 +543,7 @@ def _collect(args: argparse.Namespace) -> int:
          ("Workers", args.workers), ("Output", target)])
     if args.dry_run:
         for dev in devices:
-            print(f"    {dev.name:<24} {dev.os:<8} "
+            print(f"    {dev.name:<24} {dev.os if dev.os != 'unknown' else 'auto':<8} "
                   f"{next(iter(dev.connections.values())).address or '-'}")
         print("\n[dry-run] nothing was collected")
         return int(ExitCode.OK)
@@ -853,6 +885,7 @@ def _banner(title: str) -> None:
 def _kv(rows: list[tuple[str, Any]]) -> None:
     for key, value in rows:
         print(f"    {key:<22}: {value}")
+
 
 
 def _hms(seconds: float) -> str:

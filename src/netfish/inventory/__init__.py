@@ -42,8 +42,13 @@ PLATFORM_ALIASES: dict[str, str] = {
     "eos": "eos", "arista_eos": "eos",
     "asa": "asa", "cisco_asa": "asa",
     "junos": "junos", "juniper_junos": "junos",
-    "f5": "f5", "bigip": "f5", "f5_tmsh": "f5",
+    "f5": "f5", "bigip": "f5", "f5_tmsh": "f5", "f5_linux": "f5",
+    "fortios": "fortios", "fortinet": "fortios",
+    "panos": "panos", "pan-os": "panos", "paloalto_panos": "panos",
 }
+
+#: platform values that mean "detect it" (0.3.0)
+AUTO_PLATFORMS = frozenset({"auto", "autodetect", "detect", "unknown", ""})
 
 _HOSTNAME = re.compile(
     r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?"
@@ -150,7 +155,10 @@ def validate(records: Iterable[InventoryRecord], *, platform: str | None = None,
     names: dict[str, str] = {}
     addrs: dict[tuple[str, int | None], str] = {}
     for rec in records:
-        plat = rec.platform or platform
+        plat = rec.platform if rec.platform and rec.platform.strip().lower() not in \
+            AUTO_PLATFORMS else None
+        if not plat and platform and platform.strip().lower() not in AUTO_PLATFORMS:
+            plat = platform
         if plat:
             try:
                 plat = normalize_platform(plat)
@@ -224,7 +232,8 @@ def build_testbed(
                                 "settings": dict(settings or {})}
         if rec.port:
             conn["port"] = rec.port
-        devices[rec.name] = {"os": rec.platform or "iosxe", "connections": {"cli": conn}}
+        # never assume a platform: undiscovered devices are "unknown" until resolved
+        devices[rec.name] = {"os": rec.platform or "unknown", "connections": {"cli": conn}}
     return load_testbed({"testbed": {"name": name, "credentials": {"default": cred}},
                          "devices": devices})
 
@@ -234,6 +243,7 @@ def supported_platforms() -> list[str]:
 
 
 __all__ = [
+    "AUTO_PLATFORMS",
     "InventoryRecord",
     "build_testbed",
     "normalize_platform",

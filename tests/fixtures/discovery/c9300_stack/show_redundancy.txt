@@ -1,0 +1,10 @@
+Redundant System Information :
+------------------------------
+       Available system uptime = 12 weeks, 3 days, 4 hours, 5 minutes
+Switchovers system experienced = 0
+              Standby failures = 0
+        Last switchover reason = none
+
+                 Hardware Mode = Duplex
+    Configured Redundancy Mode = sso
+     Operating Redundancy Mode = sso
