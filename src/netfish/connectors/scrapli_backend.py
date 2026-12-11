@@ -16,6 +16,8 @@ from .base import OS_TO_SCRAPLI, Backend, command_error, connect_error, register
 
 @register_backend("scrapli")
 class ScrapliBackend(Backend):
+    timeout_kwarg = "timeout_ops"
+
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._conn: Any = None

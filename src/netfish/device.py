@@ -45,6 +45,8 @@ class Device:
         self.backend: Backend | None = None
         self.via: str | None = None
         self.engine: ParserEngine | None = None  # None -> motor global
+        #: default keyword arguments for every ``execute()`` (e.g. a command timeout)
+        self.command_kwargs: dict[str, Any] = {}
 
     def __repr__(self) -> str:
         state = "connected" if self.connected else "disconnected"
@@ -141,6 +143,7 @@ class Device:
     def execute(self, command: str | Sequence[str], **kwargs: Any) -> Any:
         """Ejecuta uno o varios comandos. Lista -> ``{comando: salida}``."""
         backend = self._require()
+        kwargs = {**self.command_kwargs, **kwargs}
         if isinstance(command, str):
             return backend.send_command(command, **kwargs)
         return {c: backend.send_command(c, **kwargs) for c in command}

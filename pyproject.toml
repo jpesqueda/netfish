@@ -75,7 +75,7 @@ Issues = "https://github.com/jpesqueda/netfish/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-netfish = ["py.typed", "parsers/**/templates/*.ttp", "parsers/**/templates/*.textfsm"]
+netfish = ["py.typed", "parsers/**/templates/*.ttp", "parsers/**/templates/*.textfsm", "profiles/data/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

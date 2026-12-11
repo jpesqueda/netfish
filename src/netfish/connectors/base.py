@@ -47,6 +47,8 @@ class Backend(ABC):
     """Contrato mínimo que implementa cada backend."""
 
     name: str = "base"
+    #: keyword of ``send_command`` that sets a per-command timeout (None: not supported)
+    timeout_kwarg: str | None = None
 
     def __init__(self, *, os: str, host: str | None, port: int | None,
                  credentials: dict[str, Any], settings: dict[str, Any]) -> None:

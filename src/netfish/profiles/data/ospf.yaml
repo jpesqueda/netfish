@@ -1,0 +1,24 @@
+# Netfish activity profile: ospf. Read-only commands only.
+name: ospf
+description: OSPF activity
+features:
+- interface
+commands:
+  ios:
+  - show ip ospf neighbor
+  - show ip ospf interface brief
+  - show ip ospf database database-summary
+  - show ip route ospf
+  iosxe:
+  - show ip ospf neighbor
+  - show ip ospf interface brief
+  - show ip ospf database database-summary
+  - show ip route ospf
+  nxos:
+  - show ip ospf neighbors vrf all
+  - show ip ospf interface brief vrf all
+  - show ip route ospf vrf all
+  eos:
+  - show ip ospf neighbor
+  - show ip ospf interface brief
+  - show ip route ospf

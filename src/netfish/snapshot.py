@@ -51,6 +51,7 @@ from .assurance.storage import MANIFEST, atomic_write_dir, ensure_within, safe_n
 from .connectors.mock import command_to_filename
 from .diff import Change, DiffResult, diff
 from .exceptions import SnapshotError, SnapshotIntegrityError
+from .profiles import BACKUP_COMMANDS
 from .status import (
     CaptureStatus,
     ExitCode,
@@ -62,6 +63,7 @@ from .status import (
 
 if TYPE_CHECKING:
     from .device import Device
+    from .profiles import Profile
     from .testbed import Testbed
 
 log = logging.getLogger(__name__)
@@ -124,6 +126,15 @@ class DeviceCapture:
     features: dict[str, ItemCapture] = field(default_factory=dict)
     commands: dict[str, ItemCapture] = field(default_factory=dict)
     duration: float = 0.0
+    #: running-configuration backup, when requested
+    backup: ItemCapture | None = None
+    #: items intentionally not collected (unsupported on this platform, optional
+    #: command rejected by the device...), with the reason
+    skipped: list[str] = field(default_factory=list)
+
+    def _items(self) -> list[ItemCapture]:
+        items = [*self.features.values(), *self.commands.values()]
+        return [*items, self.backup] if self.backup is not None else items
 
     @property
     def connected(self) -> bool:
@@ -133,12 +144,12 @@ class DeviceCapture:
     def status(self) -> CaptureStatus:
         if not self.connected:
             return self.connect_status
-        items = [i.status for i in (*self.features.values(), *self.commands.values())]
+        items = [i.status for i in self._items()]
         return summarize_capture(items) if items else CaptureStatus.SUCCESS
 
     def counts(self) -> tuple[int, int]:
         """(successful items, requested items)."""
-        items = [*self.features.values(), *self.commands.values()]
+        items = self._items()
         return sum(1 for i in items if i.ok), len(items)
 
     def to_dict(self) -> dict[str, Any]:
@@ -152,6 +163,10 @@ class DeviceCapture:
         }
         if self.error:
             out["error"] = self.error
+        if self.backup is not None:
+            out["backup"] = self.backup.to_dict()
+        if self.skipped:
+            out["skipped"] = list(self.skipped)
         return out
 
     @classmethod
@@ -164,6 +179,8 @@ class DeviceCapture:
             features={k: ItemCapture.from_dict(v) for k, v in data.get("features", {}).items()},
             commands={k: ItemCapture.from_dict(v) for k, v in data.get("commands", {}).items()},
             duration=float(data.get("duration", 0.0)),
+            backup=ItemCapture.from_dict(data["backup"]) if data.get("backup") else None,
+            skipped=list(data.get("skipped", [])),
         )
 
 
@@ -204,6 +221,10 @@ class Snapshot:
     #: device -> command -> raw output of the commands behind ``features``
     #: (kept even when parsing failed; used by offline reparse)
     raw: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: device -> running configuration
+    backups: dict[str, str] = field(default_factory=dict)
+    #: raw commands saved as evidence only (never diffed: counters, logs, timers)
+    evidence_only: list[str] = field(default_factory=list)
     snapshot_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     schema_version: int = SCHEMA_VERSION
     netfish_version: str = field(default_factory=_netfish_version)
@@ -282,7 +303,7 @@ class Snapshot:
 
     def summary(self) -> dict[str, Any]:
         recs = self.records()
-        items = [i for r in recs.values() for i in (*r.features.values(), *r.commands.values())]
+        items = [i for r in recs.values() for i in r._items()]
         return {
             "status": self.status.value,
             "devices_expected": len(self.devices),
@@ -322,7 +343,7 @@ class Snapshot:
     def _write(self, root: Path) -> None:
         recs = self.records()
         devices = sorted(set(recs) | set(self.features) | set(self.commands) | set(self.errors)
-                         | set(self.raw))
+                         | set(self.raw) | set(self.backups))
         dev_dirs = _unique_names(devices)
         layout: dict[str, Any] = {}
         for dev in devices:
@@ -342,6 +363,9 @@ class Snapshot:
                 _write_text(ddir / "raw" / raw_files[cmd], out)
             layout[dev] = {"dir": dev_dirs[dev], "features": feat_files, "commands": cmd_files,
                            "raw": raw_files}
+            if dev in self.backups:
+                _write_text(ddir / "backup" / "running-config.txt", self.backups[dev])
+                layout[dev]["backup"] = "backup/running-config.txt"
 
         manifest: dict[str, Any] = {
             **self.metadata(),
@@ -352,6 +376,7 @@ class Snapshot:
                 "features": list(self.expected_features),
                 "commands": list(self.expected_commands),
             },
+            "evidence_only": sorted(self.evidence_only),
             "captures": {d: r.to_dict() for d, r in sorted(recs.items())},
             "layout": layout,
             # 0.1.x compatible keys
@@ -438,6 +463,7 @@ class Snapshot:
             expected_devices=list(expected.get("devices", [])),
             expected_features=list(expected.get("features", [])),
             expected_commands=list(expected.get("commands", [])),
+            evidence_only=list(manifest.get("evidence_only", [])),
             captures={d: DeviceCapture.from_dict(d, r)
                       for d, r in manifest.get("captures", {}).items()},
         )
@@ -453,6 +479,8 @@ class Snapshot:
             for cmd, fname in lay.get("raw", {}).items():
                 p = ensure_within(root, ddir / "raw" / fname)
                 snap.raw.setdefault(dev, {})[cmd] = _read_raw(p)
+            if lay.get("backup"):
+                snap.backups[dev] = _read_raw(ensure_within(root, ddir / lay["backup"]))
         return snap
 
 
@@ -504,16 +532,29 @@ def take_snapshot(
     connect: bool = True,
     workers: int = DEFAULT_WORKERS,
     change_id: str | None = None,
-    profile: str | None = None,
+    profile: str | Profile | None = None,
     label: str | None = None,
     retries: int = 0,
     backoff: float = 1.0,
+    backup: bool | None = None,
+    command_timeout: float | None = None,
+    backup_timeout: float | None = None,
 ) -> Snapshot:
     """Learn ``features`` and capture ``commands`` on one or more devices, in parallel.
 
     A failure on one device, feature or command never stops the others; it is
     recorded with its :class:`~netfish.status.CaptureStatus` in
     :attr:`Snapshot.captures` (and as text in :attr:`Snapshot.errors`).
+
+    ``profile`` (a :class:`~netfish.profiles.Profile` or a profile name) adds
+    its features and per-platform commands. With a profile, features not
+    supported on a device's platform and optional commands the device rejects
+    are *skipped* (listed in ``DeviceCapture.skipped``) rather than failed.
+
+    ``backup`` saves the running configuration (default: the profile's setting).
+    ``command_timeout`` / ``backup_timeout`` (seconds) are passed to backends
+    that support a per-command timeout (Netmiko ``read_timeout``, Scrapli
+    ``timeout_ops``).
 
     ``retries`` reconnects after a connection error or timeout, waiting
     ``backoff * 2**attempt`` seconds (capped at 30 s). Authentication errors are
@@ -523,28 +564,67 @@ def take_snapshot(
 
     from .device import Device
     from .ops import get_feature
+    from .profiles import load_profile
 
     if workers < 1:
         raise ValueError("workers must be >= 1")
     if retries < 0:
         raise ValueError("retries must be >= 0")
+    prof = load_profile(profile) if isinstance(profile, str) else profile
     devices = [target] if isinstance(target, Device) else list(target)
-    feats, cmds = list(dict.fromkeys(features)), list(dict.fromkeys(commands))
-    snap = Snapshot(change_id=change_id, profile=profile, label=label,
+    user_feats = list(dict.fromkeys(features))
+    feats = list(dict.fromkeys([*user_feats, *(prof.features if prof else [])]))
+    user_cmds = list(dict.fromkeys(commands))
+    do_backup = bool(prof.backup) if backup is None and prof else bool(backup)
+    expected_cmds = list(dict.fromkeys([*user_cmds, *(prof.all_commands() if prof else [])]))
+    snap = Snapshot(change_id=change_id, profile=prof.name if prof else None, label=label,
                     expected_devices=[d.name for d in devices],
-                    expected_features=feats, expected_commands=cmds)
+                    expected_features=feats, expected_commands=expected_cmds)
+    if prof:
+        compared = {c.command for cmds in prof.commands.values() for c in cmds if c.compare}
+        snap.evidence_only = sorted(set(prof.all_commands()) - compared - set(user_cmds))
     for f in feats:
         snap.excludes[f] = list(get_feature(f).diff_exclude)
     lock = threading.Lock()
     started = time.perf_counter()
 
+    def plan(dev: Device) -> tuple[list[str], list[tuple[str, bool]], list[str]]:
+        """(features, [(command, optional)], skipped) for one device."""
+        skipped: list[str] = []
+        dev_feats = list(user_feats)
+        dev_cmds: list[tuple[str, bool]] = [(c, False) for c in user_cmds]
+        if prof is None:
+            return dev_feats, dev_cmds, skipped
+        if prof.platforms and dev.os not in prof.platforms:
+            skipped.append(f"profile {prof.name}: platform {dev.os!r} not in "
+                           f"{', '.join(prof.platforms)}")
+            return dev_feats, dev_cmds, skipped
+        for f in prof.features:
+            if f in dev_feats:
+                continue
+            try:
+                get_feature(f).commands_for(dev.os)
+            except Exception:
+                skipped.append(f"feature {f}: not supported on {dev.os}")
+                continue
+            dev_feats.append(f)
+        known = {c for c, _ in dev_cmds}
+        for item in prof.commands_for(dev.os):
+            if item.command not in known:
+                dev_cmds.append((item.command, item.optional))
+        return dev_feats, dev_cmds, skipped
+
     def work(dev: Device) -> None:
         t0 = time.perf_counter()
-        rec = DeviceCapture(name=dev.name, os=dev.os)
+        dev_feats, dev_cmds, skipped = plan(dev)
+        rec = DeviceCapture(name=dev.name, os=dev.os, skipped=skipped)
         feat_data: dict[str, dict[str, Any]] = {}
         cmd_data: dict[str, str] = {}
         raw_data: dict[str, str] = {}
         errors: dict[str, str] = {}
+        backup_cmd = BACKUP_COMMANDS.get(dev.os) if do_backup else None
+        if do_backup and backup_cmd is None:
+            rec.skipped.append(f"backup: no running-config command known for {dev.os}")
         try:
             if connect and not dev.connected:
                 _connect_with_retries(dev, retries, backoff)
@@ -553,15 +633,38 @@ def take_snapshot(
             rec.error = errors["connect"] = f"{type(exc).__name__}: {exc}"
             log.info("%s: connection failed (%s): %s", dev.name, rec.connect_status, exc)
             not_collected = f"not collected: {rec.connect_status.value} on connect"
-            for f in feats:
+            for f in dev_feats:
                 rec.features[f] = ItemCapture(rec.connect_status, not_collected)
-            for c in cmds:
+            for c, _ in dev_cmds:
                 rec.commands[c] = ItemCapture(rec.connect_status, not_collected)
+            if backup_cmd:
+                rec.backup = ItemCapture(rec.connect_status, not_collected)
         else:
-            for f in feats:
+            timeout_kw = getattr(dev.backend, "timeout_kwarg", None)
+            saved_kwargs = dict(dev.command_kwargs)
+            if timeout_kw and command_timeout:
+                dev.command_kwargs[timeout_kw] = command_timeout
+            for f in dev_feats:
                 rec.features[f] = _learn_feature(dev, f, feat_data, errors, raw_data)
-            for c in cmds:
-                rec.commands[c] = _run_command(dev, c, cmd_data, errors)
+            for c, optional in dev_cmds:
+                item = _run_command(dev, c, cmd_data, errors)
+                if optional and item.status in (CaptureStatus.COMMAND_ERROR,
+                                                CaptureStatus.UNSUPPORTED):
+                    cmd_data.pop(c, None)
+                    errors.pop(c, None)
+                    rec.skipped.append(f"command {c!r}: rejected by the device (optional)")
+                    continue
+                rec.commands[c] = item
+            if backup_cmd:
+                backup_out: dict[str, str] = {}
+                extra = {timeout_kw: backup_timeout} if timeout_kw and backup_timeout else {}
+                rec.backup = _run_command(dev, backup_cmd, backup_out, errors, **extra)
+                if rec.backup.ok:
+                    with lock:
+                        snap.backups[dev.name] = backup_out[backup_cmd]
+                elif backup_cmd in errors:
+                    errors["backup"] = errors.pop(backup_cmd)
+            dev.command_kwargs = saved_kwargs
         rec.duration = time.perf_counter() - t0
         with lock:
             snap.captures[dev.name] = rec
@@ -621,7 +724,7 @@ def _learn_feature(dev: Device, feature: str, out: dict[str, dict[str, Any]],
                                        for e in failures.values())
         else:
             status = classify_exception(exc, "feature")
-        log.warning("%s: feature %s failed (%s): %s", dev.name, feature, status.value, exc)
+        log.info("%s: feature %s failed (%s): %s", dev.name, feature, status.value, exc)
         return ItemCapture(status=status, error=msg, duration=time.perf_counter() - t0,
                            errors=dict(obj.errors) if obj is not None else {})
     log.debug("%s: feature %s learned (%d command errors, %.2fs)", dev.name, feature,
@@ -637,20 +740,20 @@ def _learn_feature(dev: Device, feature: str, out: dict[str, dict[str, Any]],
 
 
 def _run_command(dev: Device, command: str, out: dict[str, str],
-                 errors: dict[str, str]) -> ItemCapture:
+                 errors: dict[str, str], **kwargs: Any) -> ItemCapture:
     t0 = time.perf_counter()
     try:
-        raw = dev.execute(command)
+        raw = dev.execute(command, **kwargs)
     except Exception as exc:
         msg = errors[command] = f"{type(exc).__name__}: {exc}"
         status = classify_exception(exc, "command")
-        log.warning("%s: %r failed (%s): %s", dev.name, command, status.value, exc)
+        log.info("%s: %r failed (%s): %s", dev.name, command, status.value, exc)
         return ItemCapture(status=status, error=msg, duration=time.perf_counter() - t0)
     out[command] = str(raw)  # raw output is kept even when the device rejected it
     elapsed = time.perf_counter() - t0
     if looks_like_cli_error(str(raw)):
         msg = errors[command] = "CommandError: device rejected the command"
-        log.warning("%s: %r rejected by the device", dev.name, command)
+        log.info("%s: %r rejected by the device", dev.name, command)
         return ItemCapture(status=CaptureStatus.COMMAND_ERROR, error=msg, duration=elapsed)
     log.debug("%s: %r ok (%d bytes, %.2fs)", dev.name, command, len(str(raw)), elapsed)
     return ItemCapture(duration=elapsed)
@@ -719,7 +822,22 @@ def reparse(snapshot: Snapshot | str | Path, *, verify: bool = True) -> Snapshot
 # Comparison
 # --------------------------------------------------------------------------- #
 Side = Literal["pre", "post", "both"]
-Scope = Literal["snapshot", "device", "feature", "command"]
+Scope = Literal["snapshot", "device", "feature", "command", "backup"]
+
+#: Running-config lines that change without any configuration change.
+CONFIG_VOLATILE: tuple[str, ...] = (
+    "Building configuration*",
+    "Current configuration :*",
+    "! Last configuration change at*",
+    "! NVRAM config last updated at*",
+    "! No configuration change since last restart*",
+    "!Time:*",
+    "!Running configuration last done at:*",
+    "!Command: show running-config*",
+    "ntp clock-period *",
+    "! Command: show running-config*",
+    "! device: *",
+)
 
 
 @dataclass(frozen=True)
@@ -750,6 +868,8 @@ class ComparisonReport:
     diffs: dict[str, dict[str, DiffResult]] = field(default_factory=dict)
     #: device -> command -> DiffResult (line by line)
     command_diffs: dict[str, dict[str, DiffResult]] = field(default_factory=dict)
+    #: device -> running-configuration diff (volatile header lines ignored)
+    config_diffs: dict[str, DiffResult] = field(default_factory=dict)
     #: items that could not be compared (capture failures, missing data)
     issues: list[ComparisonIssue] = field(default_factory=list)
     #: non-blocking remarks (schema mismatch, different change IDs, ...)
@@ -761,13 +881,13 @@ class ComparisonReport:
         """True when at least one change was found (0.1.x semantics)."""
         return any(bool(d) for f in self.diffs.values() for d in f.values()) or any(
             bool(d) for f in self.command_diffs.values() for d in f.values()
-        )
+        ) or any(bool(d) for d in self.config_diffs.values())
 
     @property
     def compared(self) -> int:
         """Number of feature/command pairs that were actually compared."""
         return sum(len(f) for f in self.diffs.values()) + sum(
-            len(c) for c in self.command_diffs.values())
+            len(c) for c in self.command_diffs.values()) + len(self.config_diffs)
 
     @property
     def complete(self) -> bool:
@@ -799,6 +919,10 @@ class ComparisonReport:
                 lines.append(f"=== {dev} / {name}: {status}")
                 if d:
                     lines.extend("  " + str(c) for c in d)
+        for dev, d in sorted(self.config_diffs.items()):
+            lines.append(f"=== {dev} / running-config: "
+                         + (f"{len(d)} line(s) changed" if d else "no changes"))
+            lines.extend("  " + str(c) for c in d)
         if not lines:
             lines.append("(nothing was compared)")
         if self.issues:
@@ -829,6 +953,7 @@ class ComparisonReport:
                 dev: {c: d.to_dict() for c, d in cmds.items()}
                 for dev, cmds in self.command_diffs.items()
             },
+            "config": {dev: d.to_dict() for dev, d in self.config_diffs.items()},
         }
 
 
@@ -927,7 +1052,18 @@ def compare(
                     a.features.get(dev, {}).get(feat, {}), exclude=list(dict.fromkeys(ex)))
             else:
                 report.issues.extend(_side_issues(dev, "feature", feat, ib, ia))
+        if pb.backup is not None or pa.backup is not None:
+            if pb.backup is not None and pa.backup is not None and pb.backup.ok \
+                    and pa.backup.ok:
+                report.config_diffs[dev] = text_diff(
+                    b.backups.get(dev, ""), a.backups.get(dev, ""), ignore=CONFIG_VOLATILE)
+            else:
+                report.issues.extend(_side_issues(dev, "backup", "running-config",
+                                                  pb.backup, pa.backup))
+        evidence = set(b.evidence_only) | set(a.evidence_only)
         for cmd in sorted(set(pb.commands) | set(pa.commands)):
+            if cmd in evidence:
+                continue  # saved as evidence, never diffed
             ib, ia = pb.commands.get(cmd), pa.commands.get(cmd)
             if ib is not None and ia is not None and ib.ok and ia.ok:
                 report.command_diffs.setdefault(dev, {})[cmd] = text_diff(

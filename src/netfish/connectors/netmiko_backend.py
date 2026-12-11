@@ -11,6 +11,8 @@ from .base import OS_TO_NETMIKO, Backend, command_error, connect_error, register
 
 @register_backend("netmiko")
 class NetmikoBackend(Backend):
+    timeout_kwarg = "read_timeout"
+
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._conn: Any = None

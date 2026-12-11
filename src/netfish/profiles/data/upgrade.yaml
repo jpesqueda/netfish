@@ -1,0 +1,81 @@
+# Netfish activity profile: upgrade. Read-only commands only.
+name: upgrade
+description: Software upgrade validation (version, hardware, interfaces, protocols)
+features:
+- interface
+- platform
+backup: true
+commands:
+  ios:
+  - show version
+  - show inventory
+  - show ip interface brief
+  - show interfaces
+  - show ip route summary
+  - show boot
+  - show cdp neighbors
+  - command: show ip ospf neighbor
+    optional: true
+  - command: show ip bgp summary
+    optional: true
+  - command: show vlan brief
+    optional: true
+  - command: show etherchannel summary
+    optional: true
+  - command: show spanning-tree summary
+    optional: true
+  - show ntp associations
+  - command: show environment all
+    optional: true
+  - command: show switch
+    optional: true
+  iosxe:
+  - show version
+  - show inventory
+  - show ip interface brief
+  - show interfaces
+  - show ip route summary
+  - command: show boot
+    optional: true
+  - command: show install summary
+    optional: true
+  - show cdp neighbors
+  - command: show ip ospf neighbor
+    optional: true
+  - command: show ip bgp summary
+    optional: true
+  - command: show vlan brief
+    optional: true
+  - command: show etherchannel summary
+    optional: true
+  - command: show spanning-tree summary
+    optional: true
+  - show ntp associations
+  - command: show environment all
+    optional: true
+  - command: show switch
+    optional: true
+  - command: show platform
+    optional: true
+  nxos:
+  - show version
+  - show inventory
+  - show ip interface brief vrf all
+  - show interface
+  - show ip route summary vrf all
+  - show boot
+  - show install all status
+  - show module
+  - show cdp neighbors
+  - command: show ip ospf neighbors vrf all
+    optional: true
+  - command: show bgp all summary vrf all
+    optional: true
+  - show vlan brief
+  - command: show port-channel summary
+    optional: true
+  - show spanning-tree summary
+  - show ntp peer-status
+  - command: show vpc
+    optional: true
+  - show environment

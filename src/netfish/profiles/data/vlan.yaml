@@ -1,0 +1,28 @@
+# Netfish activity profile: vlan. Read-only commands only.
+name: vlan
+description: VLAN change
+features:
+- interface
+commands:
+  ios:
+  - show vlan brief
+  - show interfaces trunk
+  - command: show vtp status
+    optional: true
+  - show spanning-tree summary
+  iosxe:
+  - show vlan brief
+  - show interfaces trunk
+  - command: show vtp status
+    optional: true
+  - show spanning-tree summary
+  nxos:
+  - show vlan brief
+  - show interface trunk
+  - command: show vtp status
+    optional: true
+  - show spanning-tree summary
+  eos:
+  - show vlan
+  - show interfaces trunk
+  - show spanning-tree

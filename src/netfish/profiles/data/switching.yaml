@@ -1,0 +1,49 @@
+# Netfish activity profile: switching. Read-only commands only.
+name: switching
+description: Layer 2 activity (VLANs, STP, port-channels, MAC table)
+features:
+- interface
+commands:
+  ios:
+  - show vlan brief
+  - show interfaces trunk
+  - show spanning-tree summary
+  - show spanning-tree root
+  - show etherchannel summary
+  - show mac address-table count
+  - command: show interfaces status
+    optional: true
+  - command: show vtp status
+    optional: true
+  - show cdp neighbors
+  iosxe:
+  - show vlan brief
+  - show interfaces trunk
+  - show spanning-tree summary
+  - show spanning-tree root
+  - show etherchannel summary
+  - show mac address-table count
+  - command: show interfaces status
+    optional: true
+  - command: show vtp status
+    optional: true
+  - show cdp neighbors
+  nxos:
+  - show vlan brief
+  - show interface trunk
+  - show spanning-tree summary
+  - show spanning-tree root
+  - show port-channel summary
+  - show mac address-table count
+  - show interface status
+  - command: show vtp status
+    optional: true
+  - show cdp neighbors
+  eos:
+  - show vlan
+  - show interfaces trunk
+  - show spanning-tree
+  - show port-channel summary
+  - show mac address-table count
+  - show interfaces status
+  - show lldp neighbors

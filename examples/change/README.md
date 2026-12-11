@@ -17,6 +17,18 @@ netfish pre  -hf examples\change\hosts.csv -u admin --change CHG12345 -cf exampl
 netfish post -hf examples\change\hosts.csv -u admin --change CHG12345 -cf examples\change\commands.txt --compare
 ```
 
+With a profile and a configuration backup:
+
+```powershell
+netfish profiles list
+netfish pre  -hf examples\change\hosts.csv -u admin --change CHG12345 --profile upgrade -b
+netfish post -hf examples\change\hosts.csv -u admin --change CHG12345 --profile upgrade -b --compare
+```
+
+Profile commands are saved as evidence (and can be reparsed later); the structured
+comparison comes from the profile's features and the configuration diff. Copy
+`custom.yaml` (`netfish profiles show custom`) to write your own.
+
 Result:
 
 ```text
