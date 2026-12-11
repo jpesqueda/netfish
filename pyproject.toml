@@ -42,6 +42,8 @@ ssh = ["paramiko>=3.4"]
 # scrapli >= 2026.10 trae binarios nativos sin wheel para Windows: se fija la rama pura.
 scrapli = ["scrapli[paramiko]>=2024.1.30,<2026.3"]
 keyring = ["keyring>=24"]
+# colours and tables in the interactive mode (it works without it)
+interactive = ["rich>=13"]
 excel = ["openpyxl>=3.1"]
 nornir = ["nornir>=3.4", "nornir-netmiko>=1.0"]
 genie = ["genie.libs.parser>=24.1", "packaging>=23", "netaddr>=0.10", "xmltodict>=0.13"]

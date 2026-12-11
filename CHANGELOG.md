@@ -60,6 +60,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   use it) and `netfish parsers test` (parse a saved output). `docs/parser-coverage.md`.
 - Native parsers: IOS/IOS-XE `show processes cpu [sorted]` and `show processes memory
   [sorted]`, NX-OS `show system resources`.
+- Interactive mode: `netfish` with no arguments on a terminal, `netfish interactive` or
+  `nf`. Nine menus (PRE, POST, compare, validate, health, golden, reports, parser tools,
+  testbeds/discovery) that run the same code as the direct commands; B/Q navigation,
+  safe Ctrl+C, no blocking without a terminal, session memory without writing
+  credentials. Rich is optional (`netfish[interactive]`). `docs/interactive-mode.md`.
 - Profile commands accept `requires`, `models` and `families`; profiles accept
   `optional_features`. The `upgrade` and `datacenter` profiles skip vPC/FEX/NVE/EVPN and
   stack commands when the device reports the capability as not configured.

@@ -1,0 +1,66 @@
+# Interactive mode
+
+```console
+netfish                # on a terminal, with no arguments
+netfish interactive
+nf
+```
+
+A menu-driven front end for the same operations as the direct CLI. Every option builds
+the same arguments as the equivalent command and runs it through the same code, so the
+results, files and exit codes are identical. The direct commands (`netfish pre ...`)
+are unchanged.
+
+It runs in a conventional terminal: PowerShell, CMD or Linux. With
+`pip install "netfish[interactive]"` it uses Rich for colours and tables; without Rich
+it uses plain text. Textual is not used.
+
+Without a terminal (pipelines, CI, redirected input), `netfish` with no arguments and
+`netfish interactive` print an error and exit 2 instead of waiting for input.
+
+## Main menu
+
+```text
+ [1] PRE Activity Snapshot        [6] Golden Snapshots
+ [2] POST Activity Snapshot       [7] Generate Reports
+ [3] Compare Snapshots            [8] Parser Tools
+ [4] Validate Network State       [9] Manage Testbeds
+ [5] Network Health Check         [Q] Quit
+```
+
+* Every operation returns to its menu; the program only ends with `Q` (or end of input).
+* `B` goes back to the previous menu.
+* `Ctrl+C` cancels the current operation and returns to the menu.
+* Enter accepts the value in brackets; `-` clears an optional value.
+* Menus are loops, not recursive calls.
+
+## What each menu does
+
+| Menu | Options | Runs |
+|---|---|---|
+| PRE | device source (host, host file, testbed, saved discovery testbed), credentials, platform (auto), profile, command file, backup, change ID, output; execution plan; Advanced Options (features, backend, workers, timeouts, retries, timestamp/overwrite, discovery cache) | `netfish pre` |
+| POST | finds the PRE snapshot, offers to reuse its settings (inventory, profile, command file, backup, workers, timeouts), asks for the password again, compare, rules, expected changes, convergence, reports; warns when the profile differs from PRE | `netfish post` |
+| Compare | numbered list of snapshots found under a folder (path, date, devices, profile, collection status, change); PRE cannot be chosen again as POST; integrity, strict compatibility (overriding asks for a reason), HTML/Excel | `netfish compare`, `netfish report` |
+| Validate | POST; PRE/POST; expected changes; against a golden | `netfish validate`, `netfish golden compare` |
+| Health | live; existing snapshot; compare two snapshots (score per device before/after) | `netfish health` |
+| Golden | create, list, compare, export, import, delete (confirmation before deleting or overwriting) | `netfish golden ...` |
+| Reports | HTML, Excel, JSON, JUnit or all; PRE/POST, change, title, destination, validation file, redacted or sanitized | `netfish report` |
+| Parser tools | list parsers, list features, coverage audit, parse a RAW file, test a parser, reparse a snapshot | `netfish parsers ...`, `netfish parse`, `netfish reparse` |
+| Manage testbeds | discovery; view `Inventory.csv`; generate a testbed YAML from an inventory file **without connecting** (platforms left empty become `auto`); validate a testbed (no connection); test connectivity (discovery without capabilities, cache or RAW); discovery cache list/show/clear; export the discovery files; view a device's cached capabilities | `netfish discover`, `netfish inventory ...` |
+
+## Session memory and passwords
+
+During a session Netfish remembers the last inventory, username, profile, command file,
+output folder, PRE and POST snapshots, workers and timeouts, rules and expected-changes
+files, and the discovery folder. Nothing is written to disk.
+
+Passwords are asked for each operation. After typing one you can choose to keep it in
+memory until you quit; it is never written to disk, never shown, and erased when the
+session ends. It is handed to the operation through the `NETFISH_PASSWORD` variable of
+the Netfish process only for the duration of that operation, never on a command line.
+
+## Not implemented yet
+
+* A live progress bar during discovery and collection (the console shows the summary
+  table when the operation ends; details go to the log files).
+* HTML/Excel reports for health checks (health writes `health.json`).
