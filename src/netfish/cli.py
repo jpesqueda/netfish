@@ -146,6 +146,8 @@ def _build() -> argparse.ArgumentParser:
     from . import cli_health
 
     cli_health.add_parsers(sub)
+    sub.add_parser("interactive", help="Menu-driven interactive mode (also: netfish with no "
+                                       "arguments on a terminal)")
 
     rp = sub.add_parser("reparse", help="Re-run the parsers on a saved snapshot (offline)")
     rp.add_argument("--snapshot", "-s", required=True, type=Path, help="Snapshot directory")
@@ -168,6 +170,17 @@ def _build() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if (sys.argv[1:] if argv is None else argv) == []:
+        from .interactive import is_interactive
+
+        if is_interactive():
+            from .interactive import run
+
+            return run()
+        _build().print_help(sys.stderr)
+        print("\nerror: no command given (the interactive mode needs a terminal)",
+              file=sys.stderr)
+        return int(ExitCode.INVALID_INPUT)
     args = _build().parse_args(argv)
     level = logging.WARNING - 10 * min(args.verbose, 2)
     handler = logging.StreamHandler()
@@ -273,6 +286,14 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
         return cli_parsers.dispatch(args)
     if args.cmd in ("profiles", "features", "parsers"):
         return _list_things(args)
+    if args.cmd == "interactive":
+        from .interactive import is_interactive, run
+
+        if not is_interactive():
+            print("error: the interactive mode needs a terminal (stdin and stdout)",
+                  file=sys.stderr)
+            return int(ExitCode.INVALID_INPUT)
+        return run()
     if args.cmd == "health":
         from . import cli_health
 
