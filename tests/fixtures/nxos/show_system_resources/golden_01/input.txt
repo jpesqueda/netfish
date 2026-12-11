@@ -1,0 +1,11 @@
+Load average:   1 minute: 0.34   5 minutes: 0.39   15 minutes: 0.42
+Processes   :   901 total, 1 running
+CPU states  :   2.19% user,   1.54% kernel,   96.26% idle
+        CPU0 states  :   3.00% user,   2.00% kernel,   95.00% idle
+        CPU1 states  :   1.00% user,   1.00% kernel,   98.00% idle
+Memory usage:   24633100K total,   7832296K used,   16800804K free
+Kernel vmalloc:   0K total,   0K free
+Kernel buffers:   201812K Used
+Kernel cached :   4337876K Used
+
+Current memory status: OK
