@@ -1,56 +1,161 @@
 # Netfish
 
-Framework de automatización y pruebas de red **tipo pyATS/Genie, 100 % nativo en
-Windows 10/11**: sin WSL, Docker ni Cygwin, y sin `fcntl`, `pty` ni `termios`.
-Es un diseño propio, inspirado en pyATS, que no copia su código.
+**Network change assurance and test automation, 100 % native on Windows 10/11.** No WSL,
+Docker or Cygwin, and no `fcntl`, `pty` or `termios`. Netfish is an original design,
+inspired by pyATS/Genie, that does not copy their code and does not need them.
 
-| Pieza de pyATS/Genie            | En netfish                                                         |
+Netfish takes a PRE snapshot before a change and a POST snapshot after it. It compares
+the two, validates the result against your rules and the changes you expected, and
+writes reports for the change ticket. A capture failure is never reported as "no
+changes".
+
+| pyATS/Genie piece               | In netfish                                                         |
 |---------------------------------|--------------------------------------------------------------------|
-| `testbed.yaml` + `%ENV{}`       | `load_testbed()` con `%ENV{}`, `%KEYRING{}` y `%ASK{}`             |
-| Unicon (connect/execute/config) | `Device.connect/execute/configure` con Netmiko, Scrapli o mock     |
-| `device.parse()`                | Parsers nativos Pydantic, o los de Genie como respaldo             |
+| `testbed.yaml` + `%ENV{}`       | `load_testbed()` with `%ENV{}`, `%KEYRING{}` and `%ASK{}`          |
+| Unicon (connect/execute/config) | `Device.connect/execute/configure` over Netmiko, Scrapli, native SSH/Telnet or mock |
+| `device.parse()`                | native Pydantic parsers, Genie's as an optional fallback          |
 | `device.learn()` (Genie Ops)    | `device.learn("bgp" \| "ospf" \| "routing" \| ...)`                  |
-| `genie diff`                    | `take_snapshot()` + `compare()` / `netfish learn` + `netfish diff` |
+| `genie diff`                    | `netfish pre` / `post` / `compare` / `validate` / `report`         |
 | aetest + easypy                 | `netfish.runner` + `netfish run` (HTML, JUnit, JSON)               |
-| pyATS pytest                    | plugin `pytest --testbed tb.yaml`                                  |
+| pyATS pytest                    | `pytest --testbed tb.yaml` plugin                                  |
 
-## Instalación
+## Installation
 
 ```powershell
-py -m pip install netfish                 # núcleo (pydantic + PyYAML)
-py -m pip install "netfish[netmiko,keyring]"
-py -m pip install "netfish[ssh]"          # backend native (estados, reload, HA) por SSH
-py -m pip install "netfish[all]"          # + scrapli, nornir, TTP/TextFSM, genie
+py -m pip install netfish                    # core (pydantic + PyYAML)
+py -m pip install "netfish[netmiko,keyring]" # SSH via Netmiko, Windows Credential Manager
+py -m pip install "netfish[ssh]"             # native backend (states, reload, HA) over SSH
+py -m pip install "netfish[excel]"           # Excel reports
+py -m pip install "netfish[all]"             # + scrapli, nornir, TTP/TextFSM, genie, excel
 ```
+
+Python 3.10 or later. Upgrading from 0.1.x: see [docs/migration-0.2.md](docs/migration-0.2.md).
+
+## Change assurance in five commands
+
+```powershell
+netfish pre  -hf hosts.csv -u admin --change CHG12345 --profile upgrade -b   # password prompted
+# ... change window ...
+netfish post -hf hosts.csv -u admin --change CHG12345 --profile upgrade -b `
+    -r rules.yaml -e expected.yaml --wait-convergence --report html,xlsx
+netfish compare  --change CHG12345            # offline, any time later
+netfish validate --change CHG12345 -r rules.yaml -e expected.yaml --strict
+netfish report   --change CHG12345 -F html,junit
+```
+
+Everything for one change lands in one folder:
+
+```text
+CHG12345/
+├── Pre_Checks/      manifest.json (checksums) + <device>/<feature>.json, commands/, raw/, backup/
+├── Post_Checks/
+├── Diffs/           compare_<UTC timestamp>.json / .txt
+├── Validations/     validation_<UTC timestamp>.json / .txt
+├── Convergence/     every POST attempt made while waiting for convergence
+├── Reports/         report_<UTC timestamp>.html / .xlsx / .junit.xml / .json
+└── Logs/            pre.log, post.log, comparison.log, validation.log (secrets masked)
+```
+
+- **No false positives.** Only items captured successfully on both sides are compared.
+  When a device did not connect, or a command or parser failed, or an item is missing on
+  one side, the item is listed as an issue. The result is then `PARTIAL` or `ERROR`,
+  never `PASS`.
+- **Exit codes** are 0 pass, 1 unexpected changes or validation failure, 2 invalid input,
+  3 collection failure, 4 incomplete data and 5 internal error. See
+  [docs/exit-codes.md](docs/exit-codes.md).
+- **Inventories** can be TXT (`address`, or `name address [platform]`, one per line), CSV
+  (`hostname,ip,platform`), or a testbed YAML with `-t`. Addresses, duplicates and
+  platforms are checked before connecting.
+- **Credentials** come from an interactive prompt, `NETFISH_PASSWORD` /
+  `NETFISH_ENABLE_PASSWORD`, the testbed (`%KEYRING{}`), or `-p`, which prints a warning.
+  They are never written to snapshots, logs or reports.
+- **Read-only.** Snapshots only run `show`/`display`-style commands, and profiles contain
+  no configuration or destructive commands.
+- **Profiles**: 17 built-in activity profiles (`netfish profiles list`), for example
+  `upgrade`, `reload`, `routing` or `datacenter`, or your own YAML.
+- **Configuration backups** (`-b`): the running configuration is saved and compared line
+  by line, ignoring volatile header lines.
+- **Snapshot integrity.** Each snapshot has a UUID, a schema version and SHA-256
+  checksums, and is written atomically. An existing snapshot is never overwritten
+  without `--overwrite` (or `--timestamp`). Device names cannot escape the folder.
+- **Offline reparse**: the raw output is always kept, so `netfish reparse` can re-run
+  newer parsers on an old snapshot.
+- **Validation** ([docs/validation.md](docs/validation.md)): YAML rules with 20 operators
+  (no `eval`) and an expected-changes file. Declared changes are `EXPECTED`. Other
+  differences are `CHANGE`, or `FAIL` on critical paths. Missing data is `PARTIAL`.
+  `--wait-convergence` collects again until the validation passes.
+- **Reports** ([docs/reports.md](docs/reports.md)): a self-contained HTML page (no
+  JavaScript), Excel, JUnit XML and JSON, with secrets masked.
+- **Golden snapshots** ([docs/golden.md](docs/golden.md)): named, verified baselines that
+  you can compare against, export and import.
+
+Try it without devices (mock lab):
+
+```powershell
+netfish pre  -t examples\lab\testbed_mock.yaml       --change CHG1 -f interface platform
+netfish post -t examples\lab\testbed_mock_after.yaml --change CHG1 -f interface platform `
+    -r examples\change\rules.yaml -e examples\change\expected.yaml --report html
+```
+
+More in [examples/change](examples/change/README.md).
+
+## Features (`device.learn()`, `-f`)
+
+| Feature    | IOS / IOS-XE | EOS | NX-OS | What it keeps                                       | Ignored when comparing |
+|------------|:------------:|:---:|:-----:|-----------------------------------------------------|------------------------|
+| `interface`| ✓            | ✓   | ✓     | state and IPv4 per interface                        |                        |
+| `platform` | ✓            | ✓   | ✓     | model, version, serial                              | `uptime`               |
+| `routing`  | ✓            | ✓   | ✓     | IPv4 routes per VRF: protocol, AD, metric, next hops |                       |
+| `bgp`      | ✓            | ✓   | ✓     | router ID, local AS, neighbors (AS, state, prefixes) | `up_down`             |
+| `ospf`     | ✓            | ✓   | ✓     | neighbors per VRF and interface (state, DR/BDR role) |                       |
+| `vlan`     | ✓            | ✓   | ✓     | name, state and ports                               |                        |
+| `arp`      | ✓            | ✓   | ✓     | IP → MAC (`aabb.ccdd.eeff`), interface, type        |                        |
+| `acl`      | ✓            | ✓   | ✓     | ACLs, type and entries                              | `matches`              |
+| `pool`     |              |     |       | F5 LTM pools                                        | counters               |
+
+All of these parsers are native, so neither Genie nor pyATS is needed, on Windows
+either. The IOS-XE parsers return the same keys as Genie, so a script written for Genie
+works unchanged. Each feature uses the same model on every platform, so an IOS-XE
+device can be compared with an EOS one. The evidence behind each parser is described in
+[docs/support-matrix.md](docs/support-matrix.md).
+
+```python
+bgp = r1.learn("bgp")
+bgp.info["vrf"]["default"]["neighbors"]["10.0.0.2"]
+# {'remote_as': 65002, 'state': 'established', 'prefixes_received': 3, 'up_down': '01:45:10'}
+```
+
+To add a feature, subclass `netfish.ops.Feature` and register it with `@register_feature`
+or the `netfish.features` entry point.
 
 ## Testbed
 
 ```yaml
 testbed:
-  name: produccion
+  name: production
   credentials:
     default:
       username: "%ENV{NET_USER}"
-      password: "%KEYRING{winnet:admin}"      # Administrador de credenciales de Windows
+      password: "%KEYRING{winnet:admin}"      # Windows Credential Manager
 devices:
   R1:
     os: iosxe
     type: router
     connections:
-      cli: {protocol: ssh, ip: 10.0.0.1}      # backend: netmiko (por defecto) | scrapli | mock
+      cli: {protocol: ssh, ip: 10.0.0.1}      # backend: netmiko (default) | scrapli | native | mock
 ```
 
 ```powershell
 $env:NET_USER = "admin"
-py -m keyring set winnet admin                # guarda la contraseña cifrada (una sola vez)
+py -m keyring set winnet admin                # stores the password encrypted (once)
 ```
 
-Las contraseñas en texto plano se **rechazan** salvo que pases `allow_plaintext=True`
-(o `--allow-plaintext`). Las credenciales se resuelven al conectar, no al cargar el
-YAML, así que `%ASK{}` solo pregunta por los equipos que de verdad usas.
-Plantilla completa: [`examples/testbed_real.yaml`](examples/testbed_real.yaml).
+Plain-text passwords are **rejected** unless you pass `allow_plaintext=True` (or
+`--allow-plaintext`). Credentials are resolved when connecting, not when the YAML is
+loaded, so `%ASK{}` only prompts for the devices you actually use. Full template:
+[`examples/testbed_real.yaml`](examples/testbed_real.yaml).
 
-## Dispositivos
+## Devices
 
 ```python
 from netfish import load_testbed
@@ -58,29 +163,39 @@ from netfish import load_testbed
 tb = load_testbed("testbed.yaml")
 with tb["R1"] as r1:                             # connect() / disconnect()
     r1.execute("show clock")
-    r1.parse("show ip interface brief")          # dict con claves compatibles con Genie
+    r1.parse("show ip interface brief")          # dict with Genie-compatible keys
     r1.learn("platform").info                    # {'os': 'IOS-XE', 'version': '17.3.4a', ...}
     r1.configure("""
         interface Loopback99
-         description creado por script
+         description created by a script
     """)
 
-tb.connect()                                     # todos en paralelo (hilos)
+tb.connect()                                     # all devices in parallel (threads)
 tb.parallel(lambda d: d.parse("show version"))
 ```
 
-Backends: **Netmiko** (Paramiko) y **Scrapli** con transporte `paramiko` (el transporte
-`system` de Scrapli no funciona en Windows y se rechaza). Scrapli queda fijado a `<2026.3`
-porque las versiones desde 2026.10 traen binarios nativos sin wheel para Windows.
-El backend **mock** responde con salidas grabadas en `.txt` y sirve para tests y CI sin red.
+Backends:
 
-## Sesiones con estados: enable, diálogos, reload, consola y HA
+- **Netmiko** (Paramiko).
+- **Scrapli** with the `paramiko` transport. Scrapli's `system` transport does not work on
+  Windows and is rejected. Scrapli is pinned below 2026.3, because releases from 2026.10
+  ship native binaries without Windows wheels.
+- **native**: SSH or Telnet with the state machine described below.
+- **mock**: answers with outputs recorded in `.txt` files, for tests and CI without a
+  network.
 
-El backend **`native`** maneja la CLI con una máquina de estados propia (Python puro, sin
-`pty`/`termios`, nativo en Windows): detecta el prompt (`disable`, `enable`, `config`,
-`rommon`...), entra en enable con `enable_password`, responde preguntas del equipo,
-reinicia y reconecta, y habla con consolas por terminal server (Telnet sin `telnetlib`).
-SSH usa Paramiko: `pip install "netfish[ssh]"`.
+## Stateful sessions: enable, dialogs, reload, console and HA
+
+The **`native`** backend drives the CLI with its own state machine, in pure Python with
+no `pty` or `termios`, so it is native on Windows. It:
+
+- detects the prompt (`disable`, `enable`, `config`, `rommon`...);
+- enters enable mode with `enable_password`;
+- answers the device's questions;
+- reloads the device and reconnects;
+- talks to consoles behind a terminal server, over Telnet without `telnetlib`.
+
+SSH uses Paramiko: `pip install "netfish[ssh]"`.
 
 ```yaml
 devices:
@@ -89,18 +204,18 @@ devices:
     credentials:
       default: {username: admin, password: "%KEYRING{lab:admin}", enable_password: "%ENV{EN}"}
     connections:
-      cli:                         # SSH directo
+      cli:                         # direct SSH
         protocol: ssh
         ip: 10.0.0.1
         backend: native
         settings: {learn_hostname: true, connect_retries: 2, connect_retry_wait: 10}
-      console:                     # línea de consola en un terminal server
+      console:                     # console line on a terminal server
         protocol: telnet
         ip: ts1.lab
         port: 2003
         backend: native
         settings: {console: true, login_timeout: 90, reload_timeout: 1200}
-      ha:                          # dos RPs: activo/standby
+      ha:                          # two RPs: active/standby
         backend: native
         settings: {console: true}
         a: {protocol: telnet, ip: ts1.lab, port: 2003}
@@ -113,12 +228,12 @@ from netfish.session import Dialog, Statement
 r1 = tb["R1"]
 r1.connect(via="console")
 r1.state                                         # 'enable'
-r1.disable(); r1.enable()                        # usa enable_password si la pide
+r1.disable(); r1.enable()                        # uses enable_password when asked
 r1.execute("clear counters", reply={r"\[confirm\]": "y"})
 r1.execute("copy run flash:bk.cfg", reply=Dialog([
     Statement(r"Destination filename \[.*\]\?", action=""),
 ]), timeout=120)
-r1.reload(save_config=False)                     # responde "Save?"/"[confirm]" y espera el arranque
+r1.reload(save_config=False)                     # answers "Save?"/"[confirm]" and waits for boot
 r1.reconnect()
 
 r1.connect(via="ha")
@@ -126,28 +241,31 @@ r1.roles                                         # {'a': 'active', 'b': 'standby
 r1.switchover()                                  # {'a': 'standby', 'b': 'active'}
 ```
 
-- **Diálogos**: `Statement(patrón, action=..., eol=, loop_continue=, reset_timer=, max_hits=)`;
-  la acción puede ser texto con `{password}`/`{enable_password}` (nunca se loguean) o una función.
-  Ya vienen respondidos el paginado `--More--`, el login, "Press RETURN", el setup inicial y las
-  preguntas de reload/switchover.
-- **Errores**: `% Invalid input` y similares lanzan `CommandError`; `error_patterns=[]` lo desactiva.
-- **Timeouts**: `SessionTimeoutError` incluye la última salida recibida para depurar el patrón.
-- **Plataformas**: iosxe/ios, nxos, iosxr (commit automático), eos, asa, junos, linux y una
-  genérica. Se añaden con `register_platform(PlatformSpec(...))`.
-- Con **Netmiko** también funcionan `reply=`, `enable()` y `reload()` (se monta la sesión sobre
-  el canal de Netmiko y se vuelve a llamar a `ConnectHandler` tras el reload).
-- `connect(retries=, retry_wait=)` (o `connect_retries` en el testbed) vale para cualquier backend.
+- **Dialogs**: `Statement(pattern, action=..., eol=, loop_continue=, reset_timer=, max_hits=)`.
+  The action can be text containing `{password}` or `{enable_password}` (never logged), or
+  a function. These are answered out of the box: `--More--` paging, login, "Press
+  RETURN", the initial setup dialog, and the reload and switchover questions.
+- **Errors**: `% Invalid input` and similar messages raise `CommandError`.
+  `error_patterns=[]` turns this off.
+- **Timeouts**: `SessionTimeoutError` includes the last output received, to help debug
+  the pattern.
+- **Platforms**: iosxe/ios, nxos, iosxr (automatic commit), eos, asa, junos, linux and a
+  generic one. Add more with `register_platform(PlatformSpec(...))`.
+- `reply=`, `enable()` and `reload()` also work with **Netmiko**: the session runs on
+  Netmiko's channel, and `ConnectHandler` is called again after the reload.
+- `connect(retries=, retry_wait=)` (or `connect_retries` in the testbed) works with any
+  backend.
 
-Para probar todo esto sin equipos, el mock acepta `simulate`: un equipo simulado con prompt,
-enable, config, `[confirm]`, reload y chasis HA (ver `examples/session_example.py`).
+To try all of this without devices, the mock accepts `simulate`: a simulated device with a
+prompt, enable and config modes, `[confirm]`, reload and an HA chassis. See
+`examples/session_example.py`.
 
-## learn + diff (antes/después de un cambio)
+## learn + diff (low-level commands)
 
 ```powershell
-netfish learn -t testbed.yaml -f interface bgp ospf routing -c "show running-config" -o snap_antes --change CHG12345
-# ... ventana de cambio ...
-netfish learn -t testbed.yaml -f interface bgp ospf routing -c "show running-config" -o snap_despues --change CHG12345
-netfish diff snap_antes snap_despues --json cambios.json
+netfish learn -t testbed.yaml -f interface bgp ospf routing -c "show running-config" -o before --change CHG12345
+netfish learn -t testbed.yaml -f interface bgp ospf routing -c "show running-config" -o after  --change CHG12345
+netfish diff before after --json changes.json
 ```
 
 ```
@@ -159,194 +277,139 @@ netfish diff snap_antes snap_despues --json cambios.json
 Overall status: CHANGE (2 compared, 0 issue(s))
 ```
 
-A capture failure is never reported as "no changes": devices that did not connect,
-commands or parsers that failed, and items missing on one side are listed as issues and
-the result is `PARTIAL` or `ERROR`, never `PASS`. Snapshots carry SHA-256 checksums that
-`diff` verifies, and an existing snapshot is not overwritten without `--overwrite`
-(or use `--timestamp`). Exit codes: 0 pass, 1 changes, 2 invalid input, 3 collection
-failure, 4 incomplete data, 5 internal error. See [docs/exit-codes.md](docs/exit-codes.md).
+The same engine is available from Python: `take_snapshot()`, `Snapshot.save/load()` and
+`compare()`.
 
-### PRE/POST change activity
-
-```powershell
-netfish pre  -hf hosts.csv -u admin --change CHG12345           # password prompted
-# ... change window ...
-netfish post -hf hosts.csv -u admin --change CHG12345 --compare
-netfish compare --change CHG12345                               # offline, any time later
-netfish reparse --snapshot CHG12345/Pre_Checks                  # rerun parsers on saved raw output
-```
-
-Add `--profile upgrade` (see `netfish profiles list`) to collect what a kind of change
-needs, and `-b` to save and compare the running configuration.
-
-Validate the POST snapshot with YAML rules and the changes you expect:
-
-```powershell
-netfish post -hf hosts.csv -u admin --change CHG12345 -r rules.yaml -e expected.yaml
-netfish validate --change CHG12345 -r rules.yaml -e expected.yaml --strict   # offline
-```
-
-Declared changes are EXPECTED, other differences CHANGE (or FAIL on critical paths), and
-missing data is PARTIAL, never PASS. Add `--wait-convergence` to collect again until the
-validation passes (each attempt is kept). See [docs/validation.md](docs/validation.md).
-
-Reports for the change ticket or a CI pipeline (HTML, Excel, JUnit, JSON), with secrets
-masked: `netfish report --change CHG12345 -F html,xlsx,junit`. See
-[docs/reports.md](docs/reports.md).
-
-Keep known-good baselines and compare against them later:
-`netfish golden create core --change CHG12345`, then
-`netfish golden compare core --change CHG20001`. See [docs/golden.md](docs/golden.md).
-
-Inventories can be TXT (`address` or `name address [platform]` per line) or CSV
-(`hostname,ip,platform`), or a testbed YAML with `-t`. Everything for one change lands in
-`CHG12345/` (`Pre_Checks`, `Post_Checks`, `Diffs`, `Validations`, `Reports`, `Logs`). See
-[examples/change](examples/change/README.md).
-
-Features incluidos:
-
-| Feature    | iosxe / ios | eos | nxos         | Qué guarda                                         | Se ignora en el diff |
-|------------|:-----------:|:---:|:------------:|----------------------------------------------------|----------------------|
-| `interface`| ✓           | ✓   | ✓            | estado e IPv4 por interfaz                         |                      |
-| `platform` | ✓           | ✓   | ✓            | modelo, versión, serie                             | `uptime`             |
-| `routing`  | ✓           | ✓   | ✓            | rutas IPv4 por VRF: protocolo, AD, métrica, next hops |                   |
-| `bgp`      | ✓           | ✓   | ✓            | router-id, AS local, vecinos (AS, estado, prefijos) | `up_down`           |
-| `ospf`     | ✓           | ✓   | ✓            | vecinos por VRF e interfaz (estado, rol DR/BDR)    |                      |
-| `vlan`     | ✓           | ✓   | ✓            | nombre, estado y puertos                           |                      |
-| `arp`      | ✓           | ✓   | ✓            | IP → MAC (formato `aabb.ccdd.eeff`), interfaz, tipo |                     |
-| `acl`      | ✓           | ✓   | ✓            | ACLs, tipo y entradas                              | `matches`            |
-| `pool`     |             |     |              | pools de F5 LTM                                    | contadores           |
-
-Los parsers de IOS-XE devuelven las mismas claves que Genie (un script escrito
-para Genie funciona igual). NX-OS uses native parsers too (no Genie or pyATS needed, also
-on Windows); see [docs/support-matrix.md](docs/support-matrix.md) for the evidence behind
-each one. El modelo de cada feature es el mismo en
-todas las plataformas, así se puede comparar un IOS-XE con un EOS.
-
-```python
-bgp = r1.learn("bgp")
-bgp.info["vrf"]["default"]["neighbors"]["10.0.0.2"]
-# {'remote_as': 65002, 'state': 'established', 'prefixes_received': 3, 'up_down': '01:45:10'}
-```
-
-Para añadir uno, crea una subclase de `netfish.ops.Feature` y regístrala con
-`@register_feature` o con el entry point `netfish.features`.
-
-## Runner de pruebas
+## Test runner
 
 ```python
 from netfish.runner import CommonSetup, CommonCleanup, Testcase, setup, test, cleanup, loop
 
-class Conectar(CommonSetup):
+class Connect(CommonSetup):
     @setup
-    def conectar(self, testbed):
+    def connect(self, testbed):
         testbed.connect()
 
 @loop(device=["R1", "R2"])
 class InterfacesUp(Testcase):
     @test
-    def habilitadas_up(self, testbed, device, steps):
+    def enabled_are_up(self, testbed, device, steps):
         for name, i in testbed[device].learn("interface").info.items():
             with steps.start(name, continue_=True) as step:
                 if i["enabled"] and i["line_protocol"] != "up":
-                    step.failed("caída")
+                    step.failed("down")
 
-class Desconectar(CommonCleanup):
+class Disconnect(CommonCleanup):
     @cleanup
-    def fin(self, testbed):
+    def done(self, testbed):
         testbed.disconnect()
 ```
 
 ```powershell
-netfish run pruebas.py -t testbed.yaml --html reporte.html --junit reporte.xml --json reporte.json
+netfish run tests.py -t testbed.yaml --html report.html --junit report.xml --json report.json
 ```
 
-Resultados: PASSED, FAILED, ERRORED, SKIPPED y BLOCKED. Si falla el setup, los tests
-quedan bloqueados y el cleanup se ejecuta igual. Cada sección guarda sus logs en el
-reporte. También hay `--param clave=valor`, `--include` y `--exclude`, y los
-decoradores `@skip_if`, `self.passed()`, `self.failed()` y `self.skipped()`.
+The possible results are PASSED, FAILED, ERRORED, SKIPPED and BLOCKED. If the setup fails,
+the tests are blocked and the cleanup still runs. Each section keeps its logs in the
+report. Also available:
 
-### Con pytest
+- `--param key=value`, `--include` and `--exclude`;
+- `@skip_if`, `self.passed()`, `self.failed()` and `self.skipped()`.
+
+### With pytest
 
 ```powershell
-pytest pruebas\ --testbed testbed.yaml --junitxml=reporte.xml
+pytest tests\ --testbed testbed.yaml --junitxml=report.xml
 ```
 
-Fixtures: `testbed`, `connect("R1")` y `nf_device` con `@pytest.mark.nf_devices("R1", "R2")`.
+Fixtures: `testbed`, `connect("R1")`, and `nf_device` with `@pytest.mark.nf_devices("R1", "R2")`.
 
-## Parsers de Genie en Windows (opcional)
+## Genie parsers on Windows (optional)
 
-`genie.libs.parser` es Python puro y se instala en Windows, pero **no se puede importar
-solo**, porque cada parser hereda de `genie.metaparser` (paquete `genie`) y usa `pyats.*`.
-Esos paquetes solo publican wheels para Linux y macOS (verificado con la versión 26.10).
+`genie.libs.parser` is pure Python and installs on Windows, but it **cannot be imported
+on its own**. Every parser inherits from `genie.metaparser` (package `genie`) and uses
+`pyats.*`, and those packages only publish wheels for Linux and macOS (checked with
+26.10).
 
-`pip install "netfish[genie]"` añade `netfish.genie_compat`, que instala
-sustitutos mínimos y propios de esas dependencias (motor de esquemas compatible,
-`MetaParser`, `oper_fill_tabular`). Si pyATS real está instalado, se usa ese.
+`pip install "netfish[genie]"` adds `netfish.genie_compat`, which installs minimal
+stand-ins for those dependencies, written for netfish: a compatible schema engine,
+`MetaParser` and `oper_fill_tabular`. When real pyATS is installed, it is used instead.
+Netfish always prefers its native parsers, and uses Genie only for commands that have
+no native parser.
 
 ```python
 from netfish.genie_compat import genie_parse
-genie_parse("iosxe", "show inventory", texto)
-r1.parse("show inventory")     # usa Genie automáticamente si no hay parser nativo
+genie_parse("iosxe", "show inventory", text)
+r1.parse("show inventory")     # falls back to Genie automatically when there is no native parser
 ```
 
 ```powershell
-netfish parse --os iosxe -c "show interfaces" -f salida.txt --genie
+netfish parse --os iosxe -c "show interfaces" -f output.txt --genie
 ```
 
-Con los sustitutos importan unos 1 390 módulos de parsers (iosxe, ios, nxos, iosxr,
-junos, asa, bigip y linux). Los pocos que fallan necesitan `netaddr` (incluido en el
-extra) o partes de Genie SDK que no están en el modo de compatibilidad.
+With the stand-ins, about 1,390 parser modules import (iosxe, ios, nxos, iosxr, junos, asa,
+bigip and linux). The few that fail need `netaddr` (included in the extra) or parts of the
+Genie SDK that the compatibility mode does not provide.
 
 ## CLI
 
 ```
-netfish list | parse | exec | learn | diff | run        (alias corto: nf)
+netfish pre | post | compare | validate | report | golden | reparse
+netfish learn | diff | exec | parse | run
+netfish profiles | features | parsers list          (short alias: nf)
 ```
 
-## Probar sin equipos
+`netfish <command> --help` describes every option.
+
+## Testing without devices
 
 ```powershell
-netfish run examples\test_interfaces.py -t examples\lab\testbed_mock.yaml --html reporte.html
+netfish run examples\test_interfaces.py -t examples\lab\testbed_mock.yaml --html report.html
 python examples\snapshot_diff_example.py
 pytest examples\pytest_example --testbed examples\lab\testbed_mock.yaml
 ```
 
-El laboratorio de ejemplo tiene `GigabitEthernet3` en up/down **a propósito**, para
-que veas un fallo en el reporte.
+The example lab has `GigabitEthernet3` in up/down **on purpose**, so you can see a
+failure in the report.
 
-## Añadir un parser
+## Adding a parser
 
-1. Crea `src/netfish/parsers/<os>/<comando>.py` con una subclase de `BaseParser`
-   (regex) o de `TemplateParser` (TTP o TextFSM), y declara `os`, `commands` y `schema`.
-2. Añade `tests/fixtures/<os>/<comando>/<caso>/input.txt` y `expected.json`.
+1. Create `src/netfish/parsers/<os>/<command>.py` with a subclass of `BaseParser` (regex)
+   or `TemplateParser` (TTP or TextFSM), and declare `os`, `commands` and optionally
+   `schema`.
+2. Add `tests/fixtures/<os>/<command>/<case>/input.txt` and `expected.json`.
 
-## Publicar una versión
+## Releasing
 
-La publicación es automática. El workflow `.github/workflows/publish.yml` corre en cada
-push a `main`, lee la versión de `pyproject.toml` y, si todavía no existe el tag
-`v<versión>`, corre los tests en Windows y Linux, sube el paquete a PyPI con
-*Trusted Publishing* (sin tokens) y crea el tag y la Release de GitHub con las notas del
-`CHANGELOG.md` y el wheel/sdist adjuntos.
+Releases are automatic. `.github/workflows/publish.yml` runs on every push to `main` and
+reads the version from `pyproject.toml`. If tag `v<version>` does not exist yet, it:
 
-Para sacar una versión nueva:
+1. runs the tests on Windows and Linux;
+2. uploads the package to PyPI with *Trusted Publishing* (no tokens);
+3. creates the tag and a GitHub Release with the `CHANGELOG.md` notes and the
+   wheel/sdist attached.
 
-1. Sube `version` en `pyproject.toml` y `__version__` en `src/netfish/__init__.py`
-   (deben coincidir; el workflow lo comprueba).
-2. Añade la sección `## [x.y.z] - fecha` al `CHANGELOG.md`.
-3. Haz merge a `main`.
+To release a new version:
 
-Si la versión no cambia, el workflow termina sin hacer nada. También se puede lanzar a
-mano desde *Actions → Release → Run workflow*.
+1. Bump `version` in `pyproject.toml` and `__version__` in `src/netfish/__init__.py`.
+   They must match, and the workflow checks this.
+2. Add a `## [x.y.z] - date` section to `CHANGELOG.md`.
+3. Merge to `main`.
 
-Configuración (una sola vez): en PyPI, *Publishing → trusted publisher* con owner
-`jpesqueda`, repo `netfish`, workflow `publish.yml` y environment `pypi`.
+If the version does not change, the workflow does nothing. It can also be started by
+hand from *Actions → Release → Run workflow*.
 
-## Desarrollo
+One-time setup: on PyPI, *Publishing → trusted publisher* with owner `jpesqueda`, repo
+`netfish`, workflow `publish.yml` and environment `pypi`.
+
+## Development
 
 ```powershell
 py -m venv .venv; .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 pytest; ruff check src tests; mypy src
+coverage run --source=netfish -m pytest; coverage report   # pytest --cov under-reports (plugin)
 python -m build
 ```
+
+Licensed under the Apache License 2.0. Netfish collects no telemetry.
