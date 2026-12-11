@@ -1,0 +1,39 @@
+{
+  "acl": {
+    "10": {
+      "type": "standard",
+      "aces": {
+        "10": {
+          "action": "permit",
+          "entry": "permit 10.0.0.0, wildcard bits 0.0.0.255",
+          "matches": 5
+        },
+        "20": {
+          "action": "deny",
+          "entry": "deny any",
+          "matches": 0
+        }
+      }
+    },
+    "MGMT-IN": {
+      "type": "extended",
+      "aces": {
+        "10": {
+          "action": "permit",
+          "entry": "permit tcp 10.0.0.0 0.0.0.255 any eq 22",
+          "matches": 12
+        },
+        "20": {
+          "action": "permit",
+          "entry": "permit icmp any any echo",
+          "matches": 0
+        },
+        "30": {
+          "action": "deny",
+          "entry": "deny ip any any log",
+          "matches": 3
+        }
+      }
+    }
+  }
+}

@@ -108,6 +108,16 @@ Phase 6: golden snapshots.
   and integrity; deletes need confirmation or `--yes`.
 - `docs/golden.md`.
 
+Learn features (#2).
+
+- Features `routing`, `bgp`, `ospf`, `vlan`, `arp` y `acl` para `device.learn()`
+  en IOS-XE/IOS y EOS (parsers nativos) y NX-OS (parsers de Genie).
+- Parsers nativos IOS-XE compatibles con Genie: `show ip route`, `show ip bgp summary`,
+  `show ip ospf neighbor`, `show vlan brief`, `show ip arp` y `show access-lists`.
+- Parsers nativos EOS: `show ip route`, `show ip bgp summary`, `show ip ospf neighbor`,
+  `show vlan`, `show ip arp` y `show ip access-lists`.
+- `Feature.learn(outputs=...)` usa los parsers de Genie cuando no hay parser nativo.
+
 Unicon-style sessions (#1).
 
 - `netfish.session`: sesiones CLI con máquina de estados (estilo Unicon, diseño propio):

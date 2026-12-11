@@ -1,6 +1,8 @@
 """Features aprendibles: ``learn(device, "interface")``.
 
-Features integrados: ``interface``, ``platform``, ``pool`` (F5).
+Features integrados: ``interface``, ``platform``, ``routing``, ``bgp``, ``ospf``,
+``vlan``, ``arp``, ``acl`` y ``pool`` (F5). En NX-OS los de enrutamiento usan los
+parsers de Genie (``pip install "netfish[genie]"``).
 Paquetes externos pueden añadir más con el entry point
 ``netfish.features`` apuntando a una subclase de :class:`Feature`.
 """
@@ -12,7 +14,7 @@ from importlib.metadata import entry_points
 from typing import TYPE_CHECKING, Any
 
 from ..exceptions import FeatureNotSupportedError
-from . import interface, platform, pool  # noqa: F401  (registran los features)
+from . import acl, arp, bgp, interface, ospf, platform, pool, routing, vlan  # noqa: F401
 from .base import _FEATURES, Feature, register_feature
 
 if TYPE_CHECKING:

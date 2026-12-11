@@ -1,0 +1,126 @@
+{
+  "vrf": {
+    "default": {
+      "address_family": {
+        "ipv4": {
+          "routes": {
+            "0.0.0.0/0": {
+              "route": "0.0.0.0/0",
+              "active": true,
+              "metric": 0,
+              "route_preference": 1,
+              "source_protocol_codes": "S*",
+              "source_protocol": "static",
+              "next_hop": {
+                "next_hop_list": {
+                  "1": {
+                    "index": 1,
+                    "next_hop": "10.0.0.254"
+                  }
+                }
+              }
+            },
+            "1.1.1.1/32": {
+              "route": "1.1.1.1/32",
+              "active": true,
+              "source_protocol_codes": "C",
+              "source_protocol": "connected",
+              "next_hop": {
+                "outgoing_interface": {
+                  "Loopback0": {
+                    "outgoing_interface": "Loopback0"
+                  }
+                }
+              }
+            },
+            "2.2.2.2/32": {
+              "route": "2.2.2.2/32",
+              "active": true,
+              "metric": 2,
+              "route_preference": 110,
+              "source_protocol_codes": "O",
+              "source_protocol": "ospf",
+              "next_hop": {
+                "next_hop_list": {
+                  "1": {
+                    "index": 1,
+                    "next_hop": "10.0.0.2",
+                    "updated": "01:02:03",
+                    "outgoing_interface": "GigabitEthernet1"
+                  }
+                }
+              }
+            },
+            "10.0.0.0/24": {
+              "route": "10.0.0.0/24",
+              "active": true,
+              "source_protocol_codes": "C",
+              "source_protocol": "connected",
+              "next_hop": {
+                "outgoing_interface": {
+                  "GigabitEthernet1": {
+                    "outgoing_interface": "GigabitEthernet1"
+                  }
+                }
+              }
+            },
+            "10.0.0.1/32": {
+              "route": "10.0.0.1/32",
+              "active": true,
+              "source_protocol_codes": "L",
+              "source_protocol": "local",
+              "next_hop": {
+                "outgoing_interface": {
+                  "GigabitEthernet1": {
+                    "outgoing_interface": "GigabitEthernet1"
+                  }
+                }
+              }
+            },
+            "10.20.0.0/24": {
+              "route": "10.20.0.0/24",
+              "active": true,
+              "metric": 3,
+              "route_preference": 110,
+              "source_protocol_codes": "O IA",
+              "source_protocol": "ospf",
+              "next_hop": {
+                "next_hop_list": {
+                  "1": {
+                    "index": 1,
+                    "next_hop": "10.0.0.2",
+                    "updated": "01:02:03",
+                    "outgoing_interface": "GigabitEthernet1"
+                  },
+                  "2": {
+                    "index": 2,
+                    "next_hop": "10.0.0.3",
+                    "updated": "01:02:03",
+                    "outgoing_interface": "GigabitEthernet1"
+                  }
+                }
+              }
+            },
+            "172.16.0.0/16": {
+              "route": "172.16.0.0/16",
+              "active": true,
+              "metric": 0,
+              "route_preference": 20,
+              "source_protocol_codes": "B",
+              "source_protocol": "bgp",
+              "next_hop": {
+                "next_hop_list": {
+                  "1": {
+                    "index": 1,
+                    "next_hop": "10.0.0.2",
+                    "updated": "00:45:10"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

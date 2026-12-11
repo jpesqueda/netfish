@@ -1,0 +1,49 @@
+{
+  "interfaces": {
+    "GigabitEthernet1": {
+      "ipv4": {
+        "neighbors": {
+          "10.0.0.1": {
+            "ip": "10.0.0.1",
+            "link_layer_address": "5254.0012.3456",
+            "type": "ARPA",
+            "origin": "static",
+            "age": "-",
+            "protocol": "Internet"
+          },
+          "10.0.0.2": {
+            "ip": "10.0.0.2",
+            "link_layer_address": "5254.00ab.cdef",
+            "type": "ARPA",
+            "origin": "dynamic",
+            "age": "12",
+            "protocol": "Internet"
+          }
+        }
+      }
+    },
+    "GigabitEthernet2.100": {
+      "ipv4": {
+        "neighbors": {
+          "10.1.0.2": {
+            "ip": "10.1.0.2",
+            "link_layer_address": "5254.0099.8877",
+            "type": "ARPA",
+            "origin": "dynamic",
+            "age": "3",
+            "protocol": "Internet"
+          }
+        }
+      }
+    }
+  },
+  "global_static_table": {
+    "10.0.0.3": {
+      "ip_address": "10.0.0.3",
+      "mac_address": "Incomplete",
+      "encap_type": "ARPA",
+      "age": "0",
+      "protocol": "Internet"
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "ipv4": {
+    "10.0.0.2": {
+      "age": "0:01:12",
+      "mac_address": "5254.00ab.cdef",
+      "interface": "Ethernet1"
+    },
+    "10.10.10.5": {
+      "age": "0:00:10",
+      "mac_address": "5254.0011.2233",
+      "interface": "Vlan10",
+      "port": "Ethernet3"
+    },
+    "10.0.0.9": {
+      "age": "N/A",
+      "mac_address": "5254.0044.5566",
+      "interface": "Ethernet1"
+    }
+  }
+}

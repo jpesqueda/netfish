@@ -31,4 +31,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -e ".[dev,genie]"
-      - run: python -m pytest tests/test_genie_compat.py -v
+      - run: python -m pytest tests/test_genie_compat.py tests/test_learn_routing.py -v

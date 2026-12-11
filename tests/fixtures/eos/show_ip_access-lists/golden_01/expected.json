@@ -1,0 +1,49 @@
+{
+  "acl": {
+    "default-control-plane-acl": {
+      "type": "extended",
+      "aces": {
+        "10": {
+          "action": "permit",
+          "entry": "permit icmp any any",
+          "matches": 0
+        },
+        "20": {
+          "action": "permit",
+          "entry": "permit ip any any tracked",
+          "matches": 1234
+        }
+      }
+    },
+    "MGMT-STD": {
+      "type": "standard",
+      "aces": {
+        "10": {
+          "action": "permit",
+          "entry": "permit 10.0.0.0/24",
+          "matches": 5
+        },
+        "20": {
+          "action": "deny",
+          "entry": "deny any",
+          "matches": 0
+        }
+      }
+    },
+    "MGMT-IN": {
+      "type": "extended",
+      "aces": {
+        "10": {
+          "action": "permit",
+          "entry": "permit tcp 10.0.0.0/24 any eq ssh",
+          "matches": 12
+        },
+        "20": {
+          "action": "deny",
+          "entry": "deny ip any any log",
+          "matches": 0
+        }
+      }
+    }
+  }
+}

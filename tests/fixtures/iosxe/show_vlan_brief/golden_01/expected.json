@@ -1,0 +1,40 @@
+{
+  "vlan": {
+    "vlan1": {
+      "vlan_name": "default",
+      "vlan_status": "active",
+      "vlan_port": [
+        "Gi1/0/1",
+        "Gi1/0/2",
+        "Gi1/0/3",
+        "Gi1/0/4",
+        "Gi1/0/5",
+        "Gi1/0/6"
+      ]
+    },
+    "vlan10": {
+      "vlan_name": "USERS",
+      "vlan_status": "active",
+      "vlan_port": [
+        "Gi1/0/10",
+        "Gi1/0/11"
+      ]
+    },
+    "vlan20": {
+      "vlan_name": "VOICE",
+      "vlan_status": "active"
+    },
+    "vlan30": {
+      "vlan_name": "MGMT",
+      "vlan_status": "act/lshut"
+    },
+    "vlan1002": {
+      "vlan_name": "fddi-default",
+      "vlan_status": "act/unsup"
+    },
+    "vlan1003": {
+      "vlan_name": "token-ring-default",
+      "vlan_status": "act/unsup"
+    }
+  }
+}

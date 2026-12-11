@@ -1,0 +1,10 @@
+IP Access List default-control-plane-acl [readonly]
+        counter per-entry
+        10 permit icmp any any
+        20 permit ip any any tracked [match 1234, 0:00:01 ago]
+Standard IP Access List MGMT-STD
+        10 permit 10.0.0.0/24 [match 5, 1 day, 2:03:04 ago]
+        20 deny any
+IP Access List MGMT-IN
+        10 permit tcp 10.0.0.0/24 any eq ssh [match 12, 0:10:00 ago]
+        20 deny ip any any log

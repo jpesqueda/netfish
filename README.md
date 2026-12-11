@@ -9,7 +9,7 @@ Es un diseño propio, inspirado en pyATS, que no copia su código.
 | `testbed.yaml` + `%ENV{}`       | `load_testbed()` con `%ENV{}`, `%KEYRING{}` y `%ASK{}`             |
 | Unicon (connect/execute/config) | `Device.connect/execute/configure` con Netmiko, Scrapli o mock     |
 | `device.parse()`                | Parsers nativos Pydantic, o los de Genie como respaldo             |
-| `device.learn()` (Genie Ops)    | `device.learn("interface" \| "platform" \| "pool")`                |
+| `device.learn()` (Genie Ops)    | `device.learn("bgp" \| "ospf" \| "routing" \| ...)`                  |
 | `genie diff`                    | `take_snapshot()` + `compare()` / `netfish learn` + `netfish diff` |
 | aetest + easypy                 | `netfish.runner` + `netfish run` (HTML, JUnit, JSON)               |
 | pyATS pytest                    | plugin `pytest --testbed tb.yaml`                                  |
@@ -144,9 +144,9 @@ enable, config, `[confirm]`, reload y chasis HA (ver `examples/session_example.p
 ## learn + diff (antes/después de un cambio)
 
 ```powershell
-netfish learn -t testbed.yaml -f interface platform -c "show running-config" -o snap_antes --change CHG12345
+netfish learn -t testbed.yaml -f interface bgp ospf routing -c "show running-config" -o snap_antes --change CHG12345
 # ... ventana de cambio ...
-netfish learn -t testbed.yaml -f interface platform -c "show running-config" -o snap_despues --change CHG12345
+netfish learn -t testbed.yaml -f interface bgp ospf routing -c "show running-config" -o snap_despues --change CHG12345
 netfish diff snap_antes snap_despues --json cambios.json
 ```
 
@@ -203,7 +203,31 @@ Inventories can be TXT (`address` or `name address [platform]` per line) or CSV
 `CHG12345/` (`Pre_Checks`, `Post_Checks`, `Diffs`, `Validations`, `Reports`, `Logs`). See
 [examples/change](examples/change/README.md).
 
-Features incluidos: `interface` (iosxe/ios/eos), `platform` (iosxe/ios/eos) y `pool` (F5).
+Features incluidos:
+
+| Feature    | iosxe / ios | eos | nxos (Genie) | Qué guarda                                         | Se ignora en el diff |
+|------------|:-----------:|:---:|:------------:|----------------------------------------------------|----------------------|
+| `interface`| ✓           | ✓   |              | estado e IPv4 por interfaz                         |                      |
+| `platform` | ✓           | ✓   |              | modelo, versión, serie                             | `uptime`             |
+| `routing`  | ✓           | ✓   | ✓            | rutas IPv4 por VRF: protocolo, AD, métrica, next hops |                   |
+| `bgp`      | ✓           | ✓   | ✓            | router-id, AS local, vecinos (AS, estado, prefijos) | `up_down`           |
+| `ospf`     | ✓           | ✓   | ✓            | vecinos por VRF e interfaz (estado, rol DR/BDR)    |                      |
+| `vlan`     | ✓           | ✓   | ✓            | nombre, estado y puertos                           |                      |
+| `arp`      | ✓           | ✓   | ✓            | IP → MAC (formato `aabb.ccdd.eeff`), interfaz, tipo |                     |
+| `acl`      | ✓           | ✓   | ✓            | ACLs, tipo y entradas                              | `matches`            |
+| `pool`     |             |     |              | pools de F5 LTM                                    | contadores           |
+
+Los parsers de IOS-XE devuelven las mismas claves que Genie (un script escrito
+para Genie funciona igual). En NX-OS se usan los parsers de Genie, así que hace
+falta `pip install "netfish[genie]"`. El modelo de cada feature es el mismo en
+todas las plataformas, así se puede comparar un IOS-XE con un EOS.
+
+```python
+bgp = r1.learn("bgp")
+bgp.info["vrf"]["default"]["neighbors"]["10.0.0.2"]
+# {'remote_as': 65002, 'state': 'established', 'prefixes_received': 3, 'up_down': '01:45:10'}
+```
+
 Para añadir uno, crea una subclase de `netfish.ops.Feature` y regístrala con
 `@register_feature` o con el entry point `netfish.features`.
 

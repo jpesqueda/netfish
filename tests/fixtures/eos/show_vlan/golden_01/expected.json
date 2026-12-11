@@ -1,0 +1,26 @@
+{
+  "vlan": {
+    "vlan1": {
+      "vlan_name": "default",
+      "vlan_status": "active",
+      "vlan_port": [
+        "Et3",
+        "Et4",
+        "Et5"
+      ]
+    },
+    "vlan10": {
+      "vlan_name": "USERS",
+      "vlan_status": "active",
+      "vlan_port": [
+        "Cpu",
+        "Et1",
+        "Et2"
+      ]
+    },
+    "vlan20": {
+      "vlan_name": "VOICE",
+      "vlan_status": "suspended"
+    }
+  }
+}
