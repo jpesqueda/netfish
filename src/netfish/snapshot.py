@@ -45,6 +45,8 @@ from .assurance.integrity import (
     IntegrityReport,
     compatibility_warnings,
     compute_checksums,
+    sign_manifest,
+    signing_key,
     verify_files,
 )
 from .assurance.storage import MANIFEST, atomic_write_dir, ensure_within, safe_name
@@ -53,11 +55,13 @@ from .diff import Change, DiffResult, diff
 from .exceptions import SnapshotError, SnapshotIntegrityError
 from .profiles import BACKUP_COMMANDS
 from .status import (
+    COMMAND_REJECTIONS,
     CaptureStatus,
     ExitCode,
     ResultStatus,
+    classify_cli_error,
     classify_exception,
-    looks_like_cli_error,
+    looks_like_cli_error,  # noqa: F401  (re-exported)
     summarize_capture,
 )
 
@@ -237,6 +241,10 @@ class Snapshot:
     expected_devices: list[str] = field(default_factory=list)
     expected_features: list[str] = field(default_factory=list)
     expected_commands: list[str] = field(default_factory=list)
+    #: device -> identity metadata (discovery: hostname, serial, model, ...)
+    identities: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: device -> discovery record (method, driver, score, status, ...)
+    discovery: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: set by :meth:`load`
     integrity: IntegrityReport | None = None
 
@@ -377,6 +385,8 @@ class Snapshot:
                 "commands": list(self.expected_commands),
             },
             "evidence_only": sorted(self.evidence_only),
+            "identities": self.identities,
+            "discovery": self.discovery,
             "captures": {d: r.to_dict() for d, r in sorted(recs.items())},
             "layout": layout,
             # 0.1.x compatible keys
@@ -386,16 +396,24 @@ class Snapshot:
             "commands": {d: sorted(c) for d, c in self.commands.items()},
             "files": compute_checksums(root),
         }
+        key = signing_key()
+        if key is not None:
+            manifest["signature"] = sign_manifest(manifest, key)
         _write_text(root / MANIFEST, json.dumps(manifest, indent=2, ensure_ascii=False))
 
     @classmethod
-    def load(cls, directory: str | Path, *, verify: bool = True) -> Snapshot:
+    def load(cls, directory: str | Path, *, verify: bool = True,
+             strict_integrity: bool = False) -> Snapshot:
         """Load a snapshot written by netfish 0.1.x (schema v1) or 0.2.x (schema v2).
 
         With ``verify`` (default) the SHA-256 checksums of a v2 snapshot are
         checked and :class:`~netfish.exceptions.SnapshotIntegrityError` is raised
         on any mismatch or missing file. Files not listed in the manifest are
         never loaded.
+
+        ``strict_integrity`` also fails on files not listed in the manifest, on
+        schema v1 snapshots (no checksums) and on unsigned manifests when
+        ``$NETFISH_SNAPSHOT_KEY`` is set.
         """
         root = Path(directory)
         mpath = root / MANIFEST
@@ -407,8 +425,8 @@ class Snapshot:
             raise SnapshotIntegrityError(f"{mpath}: unreadable manifest: {exc}") from exc
         if not isinstance(manifest, dict):
             raise SnapshotIntegrityError(f"{mpath}: manifest is not a JSON object")
-        integrity = verify_files(root, manifest)
-        if verify and not integrity.ok:
+        integrity = verify_files(root, manifest, strict=strict_integrity)
+        if (verify or strict_integrity) and not integrity.ok:
             raise SnapshotIntegrityError(
                 f"{root}: integrity check failed: " + "; ".join(integrity.errors))
         try:
@@ -464,6 +482,8 @@ class Snapshot:
             expected_features=list(expected.get("features", [])),
             expected_commands=list(expected.get("commands", [])),
             evidence_only=list(manifest.get("evidence_only", [])),
+            identities=dict(manifest.get("identities") or {}),
+            discovery=dict(manifest.get("discovery") or {}),
             captures={d: DeviceCapture.from_dict(d, r)
                       for d, r in manifest.get("captures", {}).items()},
         )
@@ -648,8 +668,9 @@ def take_snapshot(
                 rec.features[f] = _learn_feature(dev, f, feat_data, errors, raw_data)
             for c, optional in dev_cmds:
                 item = _run_command(dev, c, cmd_data, errors)
-                if optional and item.status in (CaptureStatus.COMMAND_ERROR,
-                                                CaptureStatus.UNSUPPORTED):
+                # only "the device does not know this command" is skipped; an
+                # authorization or transport error is never hidden as a skip
+                if optional and item.status in COMMAND_REJECTIONS:
                     cmd_data.pop(c, None)
                     errors.pop(c, None)
                     rec.skipped.append(f"command {c!r}: rejected by the device (optional)")
@@ -751,10 +772,11 @@ def _run_command(dev: Device, command: str, out: dict[str, str],
         return ItemCapture(status=status, error=msg, duration=time.perf_counter() - t0)
     out[command] = str(raw)  # raw output is kept even when the device rejected it
     elapsed = time.perf_counter() - t0
-    if looks_like_cli_error(str(raw)):
-        msg = errors[command] = "CommandError: device rejected the command"
-        log.info("%s: %r rejected by the device", dev.name, command)
-        return ItemCapture(status=CaptureStatus.COMMAND_ERROR, error=msg, duration=elapsed)
+    rejected = classify_cli_error(str(raw))
+    if rejected is not None:
+        msg = errors[command] = f"CommandError: device rejected the command ({rejected.value})"
+        log.info("%s: %r rejected by the device (%s)", dev.name, command, rejected.value)
+        return ItemCapture(status=rejected, error=msg, duration=elapsed)
     log.debug("%s: %r ok (%d bytes, %.2fs)", dev.name, command, len(str(raw)), elapsed)
     return ItemCapture(duration=elapsed)
 
@@ -876,6 +898,8 @@ class ComparisonReport:
     warnings: list[str] = field(default_factory=list)
     pre: dict[str, Any] = field(default_factory=dict)
     post: dict[str, Any] = field(default_factory=dict)
+    #: result of the compatibility policy (None when no policy was applied)
+    compatibility: dict[str, Any] | None = None
 
     def __bool__(self) -> bool:
         """True when at least one change was found (0.1.x semantics)."""
@@ -944,6 +968,7 @@ class ComparisonReport:
             "compared": self.compared,
             "issues": [i.to_dict() for i in self.issues],
             "warnings": list(self.warnings),
+            "compatibility": self.compatibility,
             "pre": self.pre,
             "post": self.post,
             "features": {
@@ -1004,6 +1029,10 @@ def compare(
     exclude: Iterable[str] = (),
     ignore_lines: Iterable[str] = (),
     verify: bool = True,
+    strict_integrity: bool = False,
+    policy: str | None = None,
+    force: bool = False,
+    force_reason: str | None = None,
 ) -> ComparisonReport:
     """Compare two snapshots (objects or directories).
 
@@ -1013,12 +1042,34 @@ def compare(
     Only items captured successfully on both sides are diffed. Devices or items
     that failed, are partial, or exist on one side only are reported in
     :attr:`ComparisonReport.issues` and keep the result away from ``PASS``.
+
+    ``policy`` (``"activity"``, ``"golden"`` or ``"drift"``) applies the
+    compatibility checks of :mod:`netfish.assurance.compat` and raises
+    :class:`~netfish.assurance.compat.SnapshotCompatibilityError` for pairs it
+    blocks, unless ``force`` (recorded with ``force_reason``). Without a
+    policy the same checks only produce warnings (0.2 behaviour). Comparing a
+    snapshot with itself is never a ``PASS``.
     """
-    b = before if isinstance(before, Snapshot) else Snapshot.load(before, verify=verify)
-    a = after if isinstance(after, Snapshot) else Snapshot.load(after, verify=verify)
+    from .assurance.compat import check_compatibility
+
+    b = before if isinstance(before, Snapshot) else Snapshot.load(
+        before, verify=verify, strict_integrity=strict_integrity)
+    a = after if isinstance(after, Snapshot) else Snapshot.load(
+        after, verify=verify, strict_integrity=strict_integrity)
     extra = list(exclude)
     report = ComparisonReport(pre=b.metadata(), post=a.metadata())
-    report.warnings.extend(compatibility_warnings(b.metadata(), a.metadata()))
+    if policy is not None:
+        compat = check_compatibility(b, a, policy=policy,  # type: ignore[arg-type]
+                                     force=force, force_reason=force_reason)
+        compat.raise_if_blocked()
+        report.compatibility = compat.to_dict()
+        report.warnings.extend(compat.warnings())
+    else:
+        report.warnings.extend(compatibility_warnings(b.metadata(), a.metadata()))
+    if b.snapshot_id and b.snapshot_id == a.snapshot_id:
+        report.issues.append(ComparisonIssue(
+            "*", "snapshot", "*", "both", CaptureStatus.MISSING_DATA,
+            "PRE and POST are the same snapshot: nothing was really compared"))
     for label, snap in (("PRE", b), ("POST", a)):
         if snap.integrity is not None:
             report.warnings.extend(f"{label}: {w}" for w in snap.integrity.warnings)

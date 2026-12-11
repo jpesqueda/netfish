@@ -184,7 +184,7 @@ def test_cli_error_output_is_command_error_but_raw_is_kept() -> None:
     tb = mock_tb(R1=ok_settings(outputs={"show bogus": bad, "show empty": ""}))
     snap = take_snapshot(tb, commands=["show bogus", "show empty"])
     rec = snap.captures["R1"]
-    assert rec.commands["show bogus"].status is S.COMMAND_ERROR
+    assert rec.commands["show bogus"].status is S.COMMAND_NOT_SUPPORTED
     assert snap.commands["R1"]["show bogus"] == bad
     # a legitimately empty output is a successful capture
     assert rec.commands["show empty"].status is S.SUCCESS
@@ -404,6 +404,7 @@ def test_tampered_or_corrupt_snapshots_are_rejected(tmp_path: Path) -> None:
     snap = take_snapshot(mock_tb(R1=ok_settings()), features=["interface"],
                          commands=["show clock"])
     a = snap.save(tmp_path / "a")
+    snap.snapshot_id = "00000000-0000-4000-8000-000000000001"  # a distinct capture
     snap.save(tmp_path / "b")
     (tmp_path / "b" / "R1" / "commands" / "show_clock.txt").write_text("edited", "utf-8")
     with pytest.raises(SnapshotIntegrityError, match="checksum mismatch"):
@@ -563,11 +564,11 @@ def test_cli_diff_integrity_and_errors(tmp_path: Path,
     tb = write_tb(tmp_path / "tb.yaml", **ok_settings())
     a = tmp_path / "a"
     assert main(["learn", "-t", tb, "-c", "show clock", "-o", str(a)]) == 0
-    assert main(["diff", str(a), str(a)]) == 0
+    assert main(["diff", str(a), str(a)]) == 4  # same snapshot: never PASS
     (a / "R1" / "commands" / "show_clock.txt").write_text("x", encoding="utf-8")
     assert main(["diff", str(a), str(a)]) == 4
     assert "integrity check failed" in capsys.readouterr().err
-    assert main(["diff", str(a), str(a), "--no-verify"]) == 0
+    assert main(["diff", str(a), str(a), "--no-verify"]) == 4
     assert main(["diff", str(a), str(tmp_path / "missing")]) == 4
 
 

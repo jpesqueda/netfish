@@ -1,5 +1,6 @@
 """Declarative validation: YAML rules, expected changes and their results."""
 
+from .coverage import Reason, RuleCoverage, ValidationCoverage, compute_coverage
 from .engine import (
     CheckResult,
     ValidationReport,
@@ -23,6 +24,10 @@ from .schema import (
 )
 
 __all__ = [
+    "Reason",
+    "RuleCoverage",
+    "ValidationCoverage",
+    "compute_coverage",
     "OPERATORS",
     "CheckResult",
     "Expectation",

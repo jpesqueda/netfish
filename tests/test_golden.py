@@ -155,7 +155,8 @@ def test_cli_golden_flow(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> 
                  "-d", "lab baseline", *store]) == 0
     assert main(["golden", "list", *store]) == 0
     assert "lab baseline" in capsys.readouterr().out
-    assert main(["golden", "compare", "base", "-s", str(act / "Pre_Checks"), *store]) == 0
+    # the golden *is* Pre_Checks: the same snapshot is refused (cannot be forced)
+    assert main(["golden", "compare", "base", "-s", str(act / "Pre_Checks"), *store]) == 2
     assert main(["post", "-t", MOCK_TB_AFTER, *base]) == 0
     assert main(["golden", "compare", "base", "--change", "CHG1", "-o", str(tmp_path),
                  "--json", str(tmp_path / "g.json"), *store]) == 1

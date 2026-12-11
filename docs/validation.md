@@ -89,6 +89,57 @@ is not in the parsed output, or an operator that needs a PRE snapshot without on
 PARTIAL (SKIP with `optional: true`). The overall exit code follows
 [exit-codes.md](exit-codes.md).
 
+## Coverage (0.3.0)
+
+Every validation with a rule set prints, and stores in the JSON, HTML, Excel and JUnit
+reports, how much of the rule set was really evaluated:
+
+```text
+====================================================================
+                        VALIDATION COVERAGE
+====================================================================
+
+    Total rules          : 5
+    Required rules       : 4
+    Optional rules       : 1
+
+    Executed             : 2
+    Passed               : 1
+    Failed               : 1
+    Skipped              : 1
+    Unmatched            : 0
+    Unsupported          : 0
+    Missing data         : 2
+
+    Required coverage    : 50.00%
+====================================================================
+```
+
+Each rule ends in exactly one bucket, so
+`total = executed + skipped + unmatched + unsupported + missing_data` and
+`executed = passed + failed`:
+
+- **unmatched**: no device name matches `devices` (`DEVICE_NOT_FOUND`) or none is on
+  `platforms` (`PLATFORM_NOT_MATCHED`). A required rule gives `PARTIAL`, an optional one
+  `SKIP`. In 0.2.0 such rules disappeared without a trace.
+- **failed**: at least one object was evaluated and failed. A known failure is reported
+  even if other devices had missing data.
+- **missing_data**: otherwise, some device or object could not be evaluated
+  (`FEATURE_NOT_COLLECTED`, `REQUIRED_DATA_MISSING`, `OBJECT_NOT_MATCHED`).
+- **unsupported**: otherwise, the feature is unsupported on the platform.
+- **passed**: otherwise, at least one object was evaluated (`PASS`, `WARNING`,
+  `EXPECTED`).
+- **skipped**: only `SKIP` results.
+
+A rule that found data and was evaluated counts as *executed* whatever its result.
+**Required coverage** = executed required rules / required rules (100% when there are
+none); optional rules never lower it.
+
+A rule set where **no rule could be evaluated** always adds an `INSUFFICIENT_COVERAGE`
+result (`PARTIAL`, exit 4). `--min-coverage PCT` (or `validate(..., min_coverage=)`) adds
+the same result when the required coverage is lower than `PCT`. A validation where every
+check is `SKIP`, or that has no checks at all, is `PARTIAL`, never `PASS`.
+
 ## Waiting for convergence
 
 After a reload or a routing change the network may need minutes to settle. With

@@ -3,6 +3,44 @@
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed (0.2.1 reliability and security)
+- Validation false positives: a validation where every check is `SKIP`, or that has no
+  checks, is now `PARTIAL` (exit 4) instead of passing. A rule set where no rule could be
+  evaluated adds an `INSUFFICIENT_COVERAGE` result.
+- A required rule whose `devices`/`platforms` filter matched no device is reported as
+  `PARTIAL` (`DEVICE_NOT_FOUND` / `PLATFORM_NOT_MATCHED`) instead of disappearing.
+- `unchanged` on a field absent from both PRE and POST is `PARTIAL`, not `PASS`.
+- Comparing a snapshot with itself is never `PASS`; the CLI refuses it.
+- Redaction patterns no longer span line breaks (a `key 1` line followed by
+  `key-string 7 ...` could leak the key string).
+
+### Added
+- Validation coverage (`ValidationCoverage`): total, required, optional, executed,
+  passed, failed, skipped, unmatched, unsupported and missing-data rules, required
+  coverage percentage and reason codes, in the console, JSON, HTML, Excel and JUnit.
+  `--min-coverage PCT`.
+- PRE/POST compatibility policy (`netfish.assurance.compat`): the activity policy refuses
+  different change IDs, POST older than PRE, different profiles, platform or device
+  identity changes; `--force --force-reason` records an override. Golden and drift
+  policies.
+- Manifest validation: required metadata, layout-to-checksum coverage, captured features
+  without data files; `--strict-integrity`; optional HMAC-SHA256 manifest signatures with
+  `NETFISH_SNAPSHOT_KEY`.
+- Finer CLI error classification: `AUTHORIZATION_ERROR`, `COMMAND_NOT_SUPPORTED`,
+  `PRIVILEGE_ERROR` (plus `EMPTY_OUTPUT`, `INCOMPLETE_OUTPUT`, `SESSION_ERROR`,
+  `DETECTION_ERROR`). Authorization errors on optional commands are never skipped.
+- `netfish.redaction`: more secrets masked (TACACS+/RADIUS keys, SNMPv3 keys, key chains,
+  OSPF keys, IPsec PSKs, BGP passwords, bearer tokens, PEM private keys) and
+  `netfish report --sanitize` to anonymize hostnames, addresses and serial numbers.
+  `docs/security.md`.
+- JUnit reports carry an "overall activity status" case and coverage properties.
+
+### Changed
+- `% Invalid input detected` is classified `COMMAND_NOT_SUPPORTED` (was `COMMAND_ERROR`).
+- `Snapshot` stores `identities` and `discovery` metadata (empty unless discovery ran).
+
 ## [0.2.0] - 2026-12-11
 
 Network Change Assurance: PRE/POST change activities with validation, reports and golden

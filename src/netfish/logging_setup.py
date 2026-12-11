@@ -12,29 +12,11 @@ durations, retries, tracebacks). Values that look like secrets are masked.
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-_REDACT = [
-    # key=value / key: value pairs
-    (re.compile(r"(?i)\b(password|passwd|secret|token|api[_-]?key|community|passphrase)"
-                r"(\s*[=:]\s*)(['\"]?)[^\s'\",;]+"), r"\1\2\3***"),
-    # Cisco config: "secret 9 $9$...", "password 7 0822...", "key 7 ...", "key 0 clear"
-    (re.compile(r"(?i)\b(secret|password|key)(\s+\d{1,2})\s+\S+"), r"\1\2 ***"),
-    # "enable secret X", "username u ... password X" without an encryption type
-    (re.compile(r"(?im)^(\s*(?:enable|username\s+\S+.*?)\s+(?:secret|password))\s+(?!\d{1,2}\s)\S+"),
-     r"\1 ***"),
-    (re.compile(r"(?i)\b(snmp-server community)\s+\S+"), r"\1 ***"),
-]
-
-
-def redact(text: str) -> str:
-    """Mask secrets in ``text`` (passwords, keys, SNMP communities...)."""
-    for pattern, repl in _REDACT:
-        text = pattern.sub(repl, text)
-    return text
+from .redaction import redact  # noqa: E402  (re-exported: the 0.2 import path)
 
 
 class RedactingFilter(logging.Filter):
