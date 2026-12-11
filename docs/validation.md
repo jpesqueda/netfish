@@ -89,5 +89,28 @@ is not in the parsed output, or an operator that needs a PRE snapshot without on
 PARTIAL (SKIP with `optional: true`). The overall exit code follows
 [exit-codes.md](exit-codes.md).
 
+## Waiting for convergence
+
+After a reload or a routing change the network may need minutes to settle. With
+`--wait-convergence`, `post` collects again until the validation passes:
+
+```powershell
+netfish post -hf hosts.csv -u admin --change CHG12345 -r rules.yaml -e expected.yaml `
+    --wait-convergence --convergence-interval 30 --convergence-timeout 900 --convergence-attempts 20
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--wait-convergence` | off | retry while the validation exit code is not 0 (needs `-r` and/or `-e`) |
+| `--convergence-interval` | 30 s | wait between collections |
+| `--convergence-timeout` | 600 s | no new collection starts after this |
+| `--convergence-attempts` | 10 | maximum number of collections |
+
+Every attempt is kept as evidence in
+`<CHANGE>/Convergence/<UTC timestamp>/attempt_NN/` with `attempt_NN_validation.json`. The
+last attempt becomes `Post_Checks` and is validated as usual; if it never converged, the
+exit code is the one of that last validation (1, 3 or 4), and the summary says
+`NOT converged`.
+
 Reports are written to `<CHANGE>/Validations/validation_<UTC timestamp>.json|.txt`, and
 `--json FILE` writes a copy.

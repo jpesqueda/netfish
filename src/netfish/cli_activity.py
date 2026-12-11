@@ -16,6 +16,7 @@ import logging
 import os
 import sys
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -70,6 +71,16 @@ def add_parsers(sub: Any) -> None:
             p.add_argument("--pre", type=Path,
                            help="PRE snapshot to compare with (default: latest of the activity)")
             _validation_args(p)
+            c = p.add_argument_group("convergence")
+            c.add_argument("--wait-convergence", action="store_true",
+                           help="Collect again until the validation passes (needs --rules "
+                                "and/or --expected); every attempt is kept as evidence")
+            c.add_argument("--convergence-timeout", type=float, default=600.0, metavar="SEC",
+                           help="Give up after this many seconds (default: 600)")
+            c.add_argument("--convergence-interval", type=float, default=30.0, metavar="SEC",
+                           help="Wait between attempts (default: 30)")
+            c.add_argument("--convergence-attempts", type=int, default=10, metavar="N",
+                           help="Maximum number of POST collections (default: 10)")
 
     v = sub.add_parser("validate", help="Validate a snapshot with YAML rules / expected changes",
                        description="Validate a POST snapshot offline, optionally against a PRE.")
@@ -348,6 +359,14 @@ def _collect(args: argparse.Namespace) -> int:
     validating = phase == "post" and bool(args.validate or args.rules or args.expected)
     if validating:
         rules, expected = _load_validation(args)
+    converge = phase == "post" and args.wait_convergence
+    if converge:
+        if not validating:
+            raise TestbedError("--wait-convergence needs --rules and/or --expected")
+        if (args.convergence_attempts < 1 or args.convergence_interval < 0
+                or args.convergence_timeout <= 0):
+            raise TestbedError("--convergence-attempts must be >= 1, --convergence-interval "
+                               ">= 0 and --convergence-timeout > 0")
     if phase == "post" and (args.compare or validating):
         pre_dir = args.pre or activity.latest("pre")  # fail early if there is no PRE
     devices = _devices(args)
@@ -369,9 +388,9 @@ def _collect(args: argparse.Namespace) -> int:
 
     log_path = activity.logs / f"{phase}.log"
     started = time.monotonic()
-    with activity_log(log_path):
-        log.info("%s snapshot: change=%s devices=%d features=%s commands=%d", phase,
-                 args.change, len(devices), features, len(commands))
+    convergence: list[tuple[str, str]] = []
+
+    def collect() -> Any:
         snap = take_snapshot(devices, features=features, commands=commands,
                              workers=args.workers, change_id=args.change, label=phase,
                              retries=args.retries, profile=profile, backup=backup,
@@ -381,6 +400,16 @@ def _collect(args: argparse.Namespace) -> int:
                 dev.disconnect()
             except Exception as exc:  # cleanup must not hide results
                 log.warning("%s: disconnect failed: %s", dev.name, exc)
+        return snap
+
+    with activity_log(log_path):
+        log.info("%s snapshot: change=%s devices=%d features=%s commands=%d", phase,
+                 args.change, len(devices), features, len(commands))
+        if converge:
+            snap, convergence = _wait_convergence(args, activity, collect, pre_dir, rules,
+                                                  expected)
+        else:
+            snap = collect()
         path = snap.save(target, overwrite=args.overwrite)
         log.info("snapshot saved to %s status=%s", path, snap.status.value)
 
@@ -394,7 +423,7 @@ def _collect(args: argparse.Namespace) -> int:
          ("Devices", f"{len(summary['devices_connected'])} connected, "
                      f"{len(summary['devices_failed'])} failed"),
          ("Items", f"{summary['items_ok']} ok, {summary['items_failed']} failed"),
-         ("Snapshot", path), ("Log", log_path),
+         ("Snapshot", path), ("Log", log_path), *convergence,
          ("Execution time", _hms(time.monotonic() - started))])
     code = snap.exit_code()
     if pre_dir is not None and not validating:
@@ -407,6 +436,58 @@ def _collect(args: argparse.Namespace) -> int:
                                                 strict=args.strict, verify=True,
                                                 json_path=None))
     return int(code)
+
+
+#: replaced in tests
+_sleep = time.sleep
+
+
+def _wait_convergence(args: argparse.Namespace, activity: Any, collect: Callable[[], Any],
+                      pre_dir: Path | None, rules: Any, expected: list[Any]
+                      ) -> tuple[Any, list[tuple[str, str]]]:
+    """Collect POST until the validation passes, the attempts run out or time is up.
+
+    Every attempt is saved under ``<CHANGE>/Convergence/<UTC timestamp>/attempt_NN``
+    with its validation result (``attempt_NN_validation.json``), so the path to
+    convergence (or the lack of it) is evidence. The last attempt is returned; the caller
+    saves it as the POST snapshot.
+    """
+    from .snapshot import Snapshot
+    from .validation import validate
+
+    pre = Snapshot.load(pre_dir) if pre_dir else None
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    root = activity.root / "Convergence" / stamp
+    deadline = time.monotonic() + args.convergence_timeout
+    attempt = 0
+    while True:
+        attempt += 1
+        snap = collect()
+        report = validate(snap, pre=pre, rules=rules, expected=expected, strict=args.strict)
+        code = report.exit_code
+        snap.save(root / f"attempt_{attempt:02d}")
+        (root / f"attempt_{attempt:02d}_validation.json").write_text(
+            json.dumps(report.to_dict(), indent=2, ensure_ascii=False, default=str),
+            encoding="utf-8")
+        counts = ", ".join(f"{k} {v}" for k, v in report.counts().items()
+                           if v and k not in ("PASS", "EXPECTED", "SKIP"))
+        line = (f"Convergence attempt {attempt}/{args.convergence_attempts}: "
+                f"{report.status.value}" + (f" ({counts})" if counts else ""))
+        log.info(line)
+        print(line)
+        if code is ExitCode.OK:
+            return snap, [("Convergence", f"converged after {attempt} attempt(s)"),
+                          ("Convergence evidence", str(root))]
+        remaining = deadline - time.monotonic()
+        if attempt >= args.convergence_attempts or remaining <= args.convergence_interval:
+            reason = ("attempts exhausted" if attempt >= args.convergence_attempts
+                      else "timeout")
+            log.info("not converged after %d attempt(s): %s", attempt, reason)
+            return snap, [("Convergence",
+                           f"NOT converged after {attempt} attempt(s) ({reason})"),
+                          ("Convergence evidence", str(root))]
+        print(f"    waiting {args.convergence_interval:g}s before the next collection...")
+        _sleep(args.convergence_interval)
 
 
 def _activity(output: Path, change: str | None) -> Any:

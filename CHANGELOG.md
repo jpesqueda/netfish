@@ -83,6 +83,9 @@ Phase 4: validation rules and expected changes.
 - `netfish validate` and `netfish post --validate -r rules.yaml -e expected.yaml`
   (`--strict`, `--json`); results in `<CHANGE>/Validations/` and `Logs/validation.log`.
 - `docs/validation.md`, `examples/change/rules.yaml`, `examples/change/expected.yaml`.
+- `netfish post --wait-convergence` (`--convergence-interval`, `--convergence-timeout`,
+  `--convergence-attempts`): collects again until the validation passes; every attempt and
+  its validation are kept in `<CHANGE>/Convergence/<UTC timestamp>/`.
 
 ### Changed
 - Exit codes of `learn` and `diff` follow the table in `docs/exit-codes.md` (3 = collection
