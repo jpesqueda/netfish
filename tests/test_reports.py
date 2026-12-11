@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import builtins
 import dataclasses
+import hashlib
 import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -92,8 +94,15 @@ def test_secrets_are_masked_in_every_format(tmp_path: Path) -> None:
 def test_html_is_self_contained_and_escaped() -> None:
     html = render_html(build_report(POST, pre=PRE))
     assert html.startswith("<!DOCTYPE html>")
-    assert "<script" not in html and "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    # only the report's own script, allowed by hash; device data is always escaped
+    assert html.count("<script") == 1 and "<script>alert(1)" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
     assert "Content-Security-Policy" in html and "default-src 'none'" in html
+    from netfish.reports.html import _JS, SCRIPT_HASH
+
+    digest = base64.b64encode(hashlib.sha256(_JS.encode()).digest()).decode()
+    assert f"sha256-{digest}" == SCRIPT_HASH and f"script-src '{SCRIPT_HASH}'" in html
+    assert "unsafe-eval" not in html and "eval(" not in _JS and " on" + "click=" not in html
     assert " src=" not in html and " href=" not in html and "@import" not in html
     assert "none</td>" in html  # empty "Not compared" table
 
@@ -215,3 +224,57 @@ def test_cli_report_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
     bad.write_text("{", encoding="utf-8")
     assert main(["report", "-s", str(act), "--validation", str(bad)]) == 2
     assert main(["post", "-t", MOCK_TB, *base, "--report", "doc"]) == 2
+
+
+def test_report_tree_and_diff_views() -> None:
+    pre = dataclasses.replace(PRE, commands={"R1": {"show clock": "10:00\nline same\n"}})
+    post = dataclasses.replace(POST, commands={"R1": {"show clock": "10:05\nline same\n"}})
+    pre.captures["R1"].commands["show clock"] = ItemCapture()
+    post.captures["R1"].commands["show clock"] = ItemCapture()
+    rep = build_report(post, pre=pre)
+    [dev] = rep["tree"]
+    assert dev["device"] == "R1" and dev["status"] in ("CHANGE", "FAIL")
+    [feat] = dev["features"]
+    assert feat["name"] == "interface" and feat["status"] == "CHANGE"
+    assert {o["name"] for o in feat["objects"]} >= {"Gi1"}
+    [cmd] = dev["commands"]
+    assert cmd["side_by_side"] == [["replace", "10:00", "10:05"],
+                                   ["equal", "line same", "line same"]]
+    assert "-10:00" in cmd["unified"] and "+10:05" in cmd["unified"]
+    assert dev["config"]["status"] == "CHANGE"
+    # counts by kind are kept apart
+    assert rep["summary"]["devices"]["total"] == 1
+    assert rep["summary"]["changes"]["total"] == len(rep["comparison"]["changes"])
+    html = render_html(rep)
+    assert 'class="dev"' in html and "RAW Commands" in html and "PRE SNAPSHOT" in html
+    assert 'id="nf-search"' in html and 'id="nf-status"' in html and "Expand all" in html
+    assert "prefers-color-scheme:dark" in html and "data-theme=dark" in html
+    assert "Executive summary" in html and "Network health (POST)" in html
+    # secrets in raw/config never reach the page
+    assert "Cl3ar!" not in html and "newhash" not in html
+
+
+def test_html_never_shows_a_better_status_than_the_model() -> None:
+    from netfish.reports.html import badge
+
+    rep = build_report(dataclasses.replace(POST, captures={**POST.captures, "R2": DeviceCapture(
+        name="R2", os="nxos", error="refused", connect_status=CaptureStatus.CONNECTION_ERROR)}),
+        pre=PRE)
+    assert rep["status"] == "ERROR"
+    html = render_html(rep)
+    assert badge("ERROR", big=True) in html
+    r2 = next(d for d in rep["tree"] if d["device"] == "R2")
+    assert r2["status"] == "ERROR"
+
+
+def test_expected_changes_are_marked() -> None:
+    from netfish.validation import Expectation, validate
+
+    exp = [Expectation(device="R1", feature="interface", path=("Gi1", "oper_status"),
+                       kind="modified", before="up", after="down")]
+    vr = validate(POST, pre=PRE, expected=exp)
+    rep = build_report(POST, pre=PRE, validation=vr.to_dict())
+    feat = rep["tree"][0]["features"][0]
+    gi1 = next(o for o in feat["objects"] if o["name"] == "Gi1")
+    assert any(c["expected"] and c["path"] == "Gi1.oper_status" for c in gi1["changes"])
+    assert 'class="expected"' in render_html(rep)

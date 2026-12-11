@@ -65,6 +65,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   testbeds/discovery) that run the same code as the direct commands; B/Q navigation,
   safe Ctrl+C, no blocking without a terminal, session memory without writing
   credentials. Rich is optional (`netfish[interactive]`). `docs/interactive-mode.md`.
+- HTML report version 2: executive summary with separate device / validation / change
+  counters, an expandable activity tree (device, feature, object, raw commands,
+  configuration), search, status/platform/model filters, side-by-side and unified diffs,
+  light and dark mode, network health of the POST snapshot (informational). Still one
+  offline file; the only script is allowed by its SHA-256 hash in the CSP.
+  `docs/html-reports.md`.
+- The report model gains `tree`, `summary` and `health`, shared by every format.
 - Profile commands accept `requires`, `models` and `families`; profiles accept
   `optional_features`. The `upgrade` and `datacenter` profiles skip vPC/FEX/NVE/EVPN and
   stack commands when the device reports the capability as not configured.

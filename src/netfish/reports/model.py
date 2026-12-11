@@ -169,8 +169,215 @@ def build_report(post: Snapshot, *, pre: Snapshot | None = None,
         "identities": {**(pre.identities if pre is not None else {}), **post.identities},
         "redaction": redaction,
     }
+    report["tree"] = _tree(pre, post, comparison, report)
+    report["health"] = _health(post)
+    report["summary"] = _summary(report)
     sanitizer = sanitizer_for(pre, post) if redaction == "sanitized" else None
     return _scrub(report, redaction, sanitizer)  # type: ignore[no-any-return]
+
+
+# --------------------------------------------------------------------------- #
+# Tree model (HTML tree view, JSON): device -> feature -> object, raw commands
+# --------------------------------------------------------------------------- #
+#: neutral label for an item collected without a PRE to compare against
+COLLECTED = "COLLECTED"
+_CAP_TO_RESULT = {"SUCCESS": R.PASS, "PARTIAL": R.PARTIAL, "MISSING_DATA": R.PARTIAL,
+                  "EMPTY_OUTPUT": R.PARTIAL, "INCOMPLETE_OUTPUT": R.PARTIAL,
+                  "UNSUPPORTED": R.UNSUPPORTED, "COMMAND_NOT_SUPPORTED": R.UNSUPPORTED}
+MAX_RAW_LINES = 5000
+
+
+def _cap_result(status: str) -> R:
+    return _CAP_TO_RESULT.get(status, R.ERROR)
+
+
+def _worst(statuses: Iterable[str]) -> str:
+    vals = [s for s in statuses if s and s != COLLECTED]
+    if not vals:
+        return COLLECTED
+    return R.worst(R(v) for v in vals).value
+
+
+def _side_by_side(before: str, after: str) -> list[list[str]]:
+    """[[tag, pre_line, post_line], ...] from difflib; never invents lines."""
+    import difflib
+
+    a, b = before.splitlines()[:MAX_RAW_LINES], after.splitlines()[:MAX_RAW_LINES]
+    rows: list[list[str]] = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            rows += [["equal", a[i], b[j]] for i, j in zip(range(i1, i2), range(j1, j2),
+                                                          strict=True)]
+        elif tag == "replace":
+            n = max(i2 - i1, j2 - j1)
+            for k in range(n):
+                left = a[i1 + k] if i1 + k < i2 else None
+                right = b[j1 + k] if j1 + k < j2 else None
+                kind = "replace" if left is not None and right is not None else (
+                    "delete" if right is None else "insert")
+                rows.append([kind, left or "", right or ""])
+        elif tag == "delete":
+            rows += [["delete", a[i], ""] for i in range(i1, i2)]
+        else:
+            rows += [["insert", "", b[j]] for j in range(j1, j2)]
+    return rows
+
+
+def _unified(before: str, after: str, name: str) -> str:
+    import difflib
+
+    return "\n".join(difflib.unified_diff(
+        before.splitlines()[:MAX_RAW_LINES], after.splitlines()[:MAX_RAW_LINES],
+        f"PRE/{name}", f"POST/{name}", lineterm=""))
+
+
+def _tree(pre: Snapshot | None, post: Snapshot, comp: ComparisonReport | None,
+          report: Mapping[str, Any]) -> list[dict[str, Any]]:
+    results = list((report.get("validation") or {}).get("results") or [])
+    changes = list((report.get("comparison") or {}).get("changes") or [])
+    issues = list((report.get("comparison") or {}).get("issues") or [])
+    expected = {(r.get("device"), r.get("feature"), r.get("path")) for r in results
+                if r.get("status") == "EXPECTED" and r.get("source") == "expected"}
+    pre_recs = pre.records() if pre is not None else {}
+    post_recs = post.records()
+    tree = []
+    for dev in sorted(set(pre_recs) | set(post_recs)):
+        prec, qrec = pre_recs.get(dev), post_recs.get(dev)
+        dev_results = [r for r in results if r.get("device") == dev]
+        dev_changes = [c | {"expected": (dev, c["name"] if c["scope"] != "config" else
+                                         "config", c["path"]) in expected}
+                       for c in changes if c.get("device") == dev]
+        dev_issues = [i for i in issues if i.get("device") == dev]
+
+        def node_status(kind: str, name: str, cap_pre: Any, cap_post: Any,
+                        dev_results: list[dict[str, Any]] = dev_results,
+                        dev_changes: list[dict[str, Any]] = dev_changes,
+                        dev_issues: list[dict[str, Any]] = dev_issues) -> str:
+            feat = "config" if kind == "config" else name
+            own = [r["status"] for r in dev_results if r.get("feature") == feat]
+            if own:
+                return _worst(own)
+            caps = [c.status.value for c in (cap_pre, cap_post) if c is not None]
+            bad = [_cap_result(c).value for c in caps if _cap_result(c) is not R.PASS]
+            if comp is None:
+                return _worst(bad) if bad else COLLECTED
+            iss = [_cap_result(i["status"]).value for i in dev_issues if i.get("name") == name]
+            if iss or bad:
+                return _worst([*iss, *bad])
+            mine = [c for c in dev_changes if c["name"] == name and c["scope"] == kind]
+            if mine:
+                return R.EXPECTED.value if all(c["expected"] for c in mine) else R.CHANGE.value
+            return R.PASS.value
+
+        features = []
+        names = sorted({*(prec.features if prec else {}), *(qrec.features if qrec else {}),
+                        *(r.get("feature") for r in dev_results
+                          if r.get("feature") not in (None, "config", "connect"))})
+        for name in names:
+            fchanges = [c for c in dev_changes if c["scope"] == "feature" and c["name"] == name]
+            objects: dict[str, list[dict[str, Any]]] = {}
+            for c in fchanges:
+                objects.setdefault(c["path"].split(".")[0] if c["path"] else "-", []).append(c)
+            fresults = [r for r in dev_results if r.get("feature") == name]
+            obj_nodes = []
+            for obj, chs in sorted(objects.items()):
+                ores = [r["status"] for r in fresults
+                        if str(r.get("path", "")).split(".")[0] == obj]
+                st = _worst(ores) if ores else (
+                    R.EXPECTED.value if all(c["expected"] for c in chs) else R.CHANGE.value)
+                obj_nodes.append({"name": obj, "status": st, "changes": chs})
+            features.append({
+                "name": name,
+                "status": node_status("feature", name,
+                                      prec.features.get(name) if prec else None,
+                                      qrec.features.get(name) if qrec else None),
+                "capture": {"pre": prec.features[name].status.value
+                            if prec and name in prec.features else None,
+                            "post": qrec.features[name].status.value
+                            if qrec and name in qrec.features else None},
+                "objects": obj_nodes, "results": fresults, "changes": fchanges})
+        commands = []
+        pre_cmds = pre.commands.get(dev, {}) if pre is not None else {}
+        post_cmds = post.commands.get(dev, {})
+        for name in sorted({*(prec.commands if prec else {}), *(qrec.commands if qrec else {}),
+                            *pre_cmds, *post_cmds}):
+            before, after = pre_cmds.get(name), post_cmds.get(name)
+            node: dict[str, Any] = {
+                "name": name,
+                "status": node_status("command", name,
+                                      prec.commands.get(name) if prec else None,
+                                      qrec.commands.get(name) if qrec else None),
+                "pre": before, "post": after,
+                "evidence_only": name in (post.evidence_only or [])}
+            if before is not None and after is not None:
+                node["side_by_side"] = _side_by_side(before, after)
+                node["unified"] = _unified(before, after, name)
+                node["changed"] = before != after
+            commands.append(node)
+        config: dict[str, Any] | None = None
+        cfg_pre = pre.backups.get(dev) if pre is not None else None
+        cfg_post = post.backups.get(dev)
+        if cfg_pre is not None or cfg_post is not None:
+            config = {"status": node_status("config", "running-config",
+                                            prec.backup if prec else None,
+                                            qrec.backup if qrec else None),
+                      "changes": [c for c in dev_changes if c["scope"] == "config"],
+                      "unified": _unified(cfg_pre or "", cfg_post or "", "running-config")
+                      if cfg_pre is not None and cfg_post is not None else None}
+        rec = qrec or prec
+        assert rec is not None
+        connect = [] if rec.connected else [_cap_result(rec.connect_status.value).value]
+        conn_results = [r["status"] for r in dev_results if r.get("feature") == "connect"]
+        status = _worst([*connect, *conn_results, *(f["status"] for f in features),
+                         *(c["status"] for c in commands),
+                         *([config["status"]] if config else [])])
+        ident = {**(pre.identities.get(dev, {}) if pre is not None else {}),
+                 **post.identities.get(dev, {})}
+        tree.append({
+            "device": dev, "os": rec.os, "status": status,
+            "address": ident.get("management_ip"),
+            "model": ident.get("model") or ((post.features.get(dev) or {}).get("platform")
+                                            or {}).get("model"),
+            "identity": ident,
+            "discovery": post.discovery.get(dev) or (pre.discovery.get(dev) if pre else None),
+            "capabilities": sorted(k for k, v in (post.capabilities.get(dev) or {}).items()
+                                   if isinstance(v, dict) and v.get("state") == "ENABLED"),
+            "collection_error": rec.error, "skipped": list(rec.skipped),
+            "features": features, "commands": commands, "config": config})
+    return tree
+
+
+def _health(post: Snapshot) -> dict[str, Any] | None:
+    from ..health import assess
+
+    try:
+        return assess(post).to_dict()
+    except Exception as exc:  # health is informational in activity reports
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
+def _summary(report: Mapping[str, Any]) -> dict[str, Any]:
+    """Counts by kind; device, validation and change counts are never mixed."""
+    def count(values: Iterable[str]) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for v in values:
+            out[v] = out.get(v, 0) + 1
+        return out
+
+    tree = report.get("tree") or []
+    val = report.get("validation") or {}
+    comp = report.get("comparison") or {}
+    changes = comp.get("changes") or []
+    return {
+        "devices": {"total": len(tree), "by_status": count(d["status"] for d in tree)},
+        "validations": {"total": len(val.get("results") or []),
+                        "by_status": count(r["status"] for r in val.get("results") or [])},
+        "changes": {"total": len(changes), "by_scope": count(c["scope"] for c in changes),
+                    "expected": sum(1 for d in tree for f in d["features"]
+                                    for c in f["changes"] if c.get("expected"))},
+        "collection_errors": sum(1 for d in tree if d["collection_error"])
+        + sum(1 for i in comp.get("issues") or [] if i.get("status") != "SUCCESS"),
+    }
 
 
 def write_reports(report: Mapping[str, Any], dest: Path, formats: Iterable[str],
