@@ -1,0 +1,22 @@
+# Netfish activity profile: bgp. Read-only commands only.
+name: bgp
+description: BGP activity
+features:
+- interface
+commands:
+  ios:
+  - show ip bgp summary
+  - command: show bgp all summary
+    optional: true
+  - show ip route bgp
+  iosxe:
+  - show ip bgp summary
+  - command: show bgp all summary
+    optional: true
+  - show ip route bgp
+  nxos:
+  - show bgp all summary vrf all
+  - show ip route bgp vrf all
+  eos:
+  - show ip bgp summary
+  - show ip route bgp

@@ -86,7 +86,12 @@ def test_snapshot_compare_end_to_end(tmp_path) -> None:  # type: ignore[no-untyp
     assert {c.path_str for c in report.diffs["SW1"]["interface"]} == {"Ethernet2.line_protocol"}
     assert not report.command_diffs["R1"]["show clock"]
     assert json.dumps(report.to_dict())
-    assert "R1 / interface: 4 cambio(s)" in str(report)
+    assert "R1 / interface: 4 change(s)" in str(report)
+    # SW1 has no recorded "show clock": 0.1.0 compared "" with "" and said "no changes";
+    # 0.2.0 reports it as an issue and the result cannot be PASS.
+    assert [(i.device, i.name, i.side, i.status.value) for i in report.issues] == [
+        ("SW1", "show clock", "both", "COMMAND_ERROR")]
+    assert report.status.value == "PARTIAL" and report.exit_code == 4
 
 
 def test_snapshot_records_errors() -> None:

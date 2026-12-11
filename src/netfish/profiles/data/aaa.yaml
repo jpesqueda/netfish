@@ -1,0 +1,29 @@
+# Netfish activity profile: aaa. Read-only commands only.
+name: aaa
+description: Authentication change (AAA servers and method lists)
+backup: true
+commands:
+  ios:
+  - show aaa servers
+  - command: show aaa method-lists all
+    optional: true
+  - command: show tacacs
+    optional: true
+  - command: show radius server-group all
+    optional: true
+  iosxe:
+  - show aaa servers
+  - command: show aaa method-lists all
+    optional: true
+  - command: show tacacs
+    optional: true
+  - command: show radius server-group all
+    optional: true
+  nxos:
+  - show aaa authentication
+  - show aaa authorization
+  - show aaa accounting
+  - command: show tacacs-server
+    optional: true
+  - command: show radius-server
+    optional: true

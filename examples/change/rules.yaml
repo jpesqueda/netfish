@@ -1,0 +1,25 @@
+# Validation rules for `netfish post --validate` / `netfish validate`.
+# Operators are a closed list (no eval): see docs/validation.md.
+version: 1
+
+policy:
+  # what an unexpected PRE/POST difference is reported as: change | warning | fail
+  unexpected_changes: change
+  # any unexpected difference under these paths is FAIL
+  critical:
+    interface: ["*.oper_status"]
+
+rules:
+  - name: Interfaces that were up stay up
+    feature: interface
+    select: "*"                 # every interface
+    where: {oper_status: up}    # that was up in the PRE snapshot
+    field: oper_status
+    operator: unchanged
+
+  - name: Target IOS-XE release
+    feature: platform
+    field: version
+    operator: regex
+    value: '^17\.'
+    platforms: [iosxe]

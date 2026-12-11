@@ -1,0 +1,17 @@
+# Netfish activity profile: config. Read-only commands only.
+name: config
+description: Configuration audit (running and startup configuration)
+backup: true
+commands:
+  ios:
+  - show startup-config
+  - command: show archive
+    optional: true
+  iosxe:
+  - show startup-config
+  - command: show archive
+    optional: true
+  nxos:
+  - show startup-config
+  eos:
+  - show startup-config

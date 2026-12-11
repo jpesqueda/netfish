@@ -14,7 +14,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from ..exceptions import FeatureNotSupportedError, NetfishError
+from ..exceptions import (
+    CommandError,
+    FeatureNotSupportedError,
+    MissingOutputError,
+    NetfishError,
+)
+from ..status import looks_like_cli_error
 
 if TYPE_CHECKING:
     from ..device import Device
@@ -38,6 +44,10 @@ class Feature:
         self.info: dict[str, Any] = {}
         self.raw: dict[str, Any] = {}       # comando -> salida parseada
         self.errors: dict[str, str] = {}    # comando -> error
+        #: command -> raw CLI output, kept even when parsing fails (0.2.0)
+        self.outputs: dict[str, str] = {}
+        #: command -> exception, so callers can classify the failure (0.2.0)
+        self.failures: dict[str, BaseException] = {}
         self.learned_at: str | None = None
 
     def __repr__(self) -> str:
@@ -66,14 +76,22 @@ class Feature:
             try:
                 if outputs is not None:
                     if cmd not in outputs:
-                        raise NetfishError(f"no se proporcionó salida para {cmd!r}")
+                        raise MissingOutputError(f"no se proporcionó salida para {cmd!r}")
+                    self.outputs[cmd] = outputs[cmd]
                     self.raw[cmd] = _parse_offline(self.os, cmd, outputs[cmd])
                 else:
                     assert self.device is not None
-                    self.raw[cmd] = self.device.parse(cmd)
+                    # Execute first and keep the raw text, so it is preserved even when
+                    # the parser fails (evidence + offline reparse).
+                    text = str(self.device.execute(cmd))
+                    self.outputs[cmd] = text
+                    if looks_like_cli_error(text):
+                        raise CommandError(cmd, text)
+                    self.raw[cmd] = self.device.parse(cmd, output=text)
             except Exception as exc:  # un comando fallido no aborta todo el learn
-                log.warning("learn %s: %r falló: %s", self.name, cmd, exc)
+                log.info("learn %s: %r failed: %s", self.name, cmd, exc)
                 self.errors[cmd] = f"{type(exc).__name__}: {exc}"
+                self.failures[cmd] = exc
         if not self.raw:
             detail = json.dumps(self.errors, ensure_ascii=False)
             raise NetfishError(f"learn({self.name!r}) no obtuvo datos: {detail}")

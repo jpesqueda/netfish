@@ -1,0 +1,16 @@
+# Netfish activity profile: vxlan. Read-only commands only.
+name: vxlan
+description: VXLAN/EVPN activity
+platforms:
+- nxos
+commands:
+  nxos:
+  - show nve peers
+  - show nve vni
+  - show nve interface
+  - command: show bgp l2vpn evpn summary
+    optional: true
+  - command: show l2route evpn mac all
+    optional: true
+  - show vlan brief
+  - show ip route vrf all

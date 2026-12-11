@@ -1,0 +1,4 @@
+# Raw commands saved in the snapshot (read-only commands only).
+show version
+show ip interface brief
+show running-config

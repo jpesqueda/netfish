@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from .connectors.base import Backend, get_backend
 from .engine import ParserEngine, get_engine
-from .exceptions import DeviceConnectionError, NotConnectedError, ParserNotFoundError
+from .exceptions import (
+    DeviceConnectionError,
+    NotConnectedError,
+    ParserNotFoundError,
+    StateTransitionError,
+)
 from .testbed import Connection, DeviceSpec
 
 if TYPE_CHECKING:
     from .ops.base import Feature
+    from .session import Dialog
     from .testbed import Testbed
 
 log = logging.getLogger(__name__)
@@ -30,6 +37,10 @@ class Device:
         intf = dev.learn("interface")
         dev.configure(["interface Lo99", "description creado por script"])
         dev.disconnect()
+
+    Con backends con estados (``native``, ``netmiko`` o ``mock`` con
+    ``simulate``) también hay ``enable()``, ``state``, ``execute(..., reply=...)``,
+    ``reload()`` y, en conexiones HA, ``switchover()``.
     """
 
     def __init__(self, name: str, spec: DeviceSpec, testbed: Testbed | None = None) -> None:
@@ -45,6 +56,8 @@ class Device:
         self.backend: Backend | None = None
         self.via: str | None = None
         self.engine: ParserEngine | None = None  # None -> motor global
+        #: default keyword arguments for every ``execute()`` (e.g. a command timeout)
+        self.command_kwargs: dict[str, Any] = {}
 
     def __repr__(self) -> str:
         state = "connected" if self.connected else "disconnected"
@@ -80,9 +93,15 @@ class Device:
         *,
         backend: str | None = None,
         credential: str = "default",
+        retries: int | None = None,
+        retry_wait: float | None = None,
         **settings: Any,
     ) -> Device:
-        """Abre la sesión. ``backend`` sobreescribe al definido en el testbed."""
+        """Abre la sesión. ``backend`` sobreescribe al definido en el testbed.
+
+        ``retries``/``retry_wait`` (o ``connect_retries``/``connect_retry_wait``
+        en los settings del testbed) reintentan la conexión si falla.
+        """
         if self.connected:
             return self
         via, conn = self._pick_connection(via)
@@ -93,23 +112,44 @@ class Device:
         merged = {**conn.settings, **settings}
         if self.testbed is not None and self.testbed.source is not None:
             merged.setdefault("_base_dir", str(self.testbed.source.parent))
-        if name in ("netmiko", "scrapli"):
+        extras = conn.model_extra or {}
+        if name in ("netmiko", "scrapli", "native"):
             merged.pop("_base_dir", None)
-            extras = conn.model_extra or {}
             # Claves comunes de Genie dentro de la conexión (timeout, etc.).
             for key in ("timeout", "conn_timeout", "transport"):
                 if key in extras:
                     merged.setdefault(key, extras[key])
-        factory = get_backend(name)
-        self.backend = factory(
-            os=self.os,
-            host=conn.address,
-            port=conn.port,
-            credentials=self._credentials(credential) if name != "mock" else {},
-            settings=merged,
-        )
+        attempts = 1 + int(retries if retries is not None else merged.pop("connect_retries", 0))
+        wait = float(retry_wait if retry_wait is not None else merged.pop("connect_retry_wait", 5))
+        merged.pop("connect_retries", None)
+        merged.pop("connect_retry_wait", None)
+        common = {
+            "os": self.os,
+            "host": conn.address,
+            "port": conn.port,
+            "credentials": self._credentials(credential) if name != "mock" else {},
+            "settings": merged,
+            "device_name": self.name,
+            "protocol": conn.protocol,
+        }
+        peers = {k: v for k, v in extras.items() if k in ("a", "b") and isinstance(v, dict)}
+        if peers:
+            from .connectors.native_backend import HABackend
+
+            self.backend = HABackend(peers=peers, backend=name, **common)
+        else:
+            self.backend = get_backend(name)(**common)
         log.info("%s: conectando vía %s (%s) a %s", self.name, via, name, conn.address)
-        self.backend.connect()
+        for attempt in range(1, attempts + 1):
+            try:
+                self.backend.connect()
+                break
+            except DeviceConnectionError as exc:
+                if attempt >= attempts:
+                    raise
+                log.warning("%s: intento %d/%d falló (%s); reintento en %ss",
+                            self.name, attempt, attempts, exc, wait)
+                time.sleep(wait)
         self.via = via
         return self
 
@@ -135,15 +175,111 @@ class Device:
             raise NotConnectedError(f"{self.name}: no conectado; llama a connect()")
         return self.backend
 
+    def reconnect(self, via: str | None = None, **kwargs: Any) -> Device:
+        """Cierra y vuelve a abrir la conexión (misma vía por defecto)."""
+        via = via or self.via
+        self.disconnect()
+        self.backend = None
+        return self.connect(via, **kwargs)
+
+    # ------------------------------------------------------------------ #
+    # Sesión con estados (estilo Unicon)
+    # ------------------------------------------------------------------ #
+    @property
+    def session(self) -> Any:
+        """La :class:`~netfish.session.CliSession` (o ``HASession``) del backend."""
+        backend = self._require()
+        sess = backend.cli_session()
+        if sess is None:
+            raise StateTransitionError(
+                f"{self.name}: el backend {backend.name!r} no maneja estados; usa "
+                "backend 'native', 'netmiko' o 'mock' con 'simulate'"
+            )
+        return sess
+
+    @property
+    def state(self) -> str | None:
+        """Estado actual de la CLI (``disable``, ``enable``, ``config``...) o ``None``."""
+        if self.backend is None or not self.backend.connected:
+            return None
+        sess = self.backend.cli_session()
+        return None if sess is None else sess.state
+
+    def enable(self) -> None:
+        """Pasa a modo privilegiado (usa ``enable_password`` si el equipo la pide)."""
+        self.session.enable()
+
+    def disable(self) -> None:
+        self.session.disable()
+
+    def goto(self, state: str) -> None:
+        """Lleva la CLI a cualquier estado de la plataforma (``config``, ``shell``...)."""
+        self.session.goto(state)
+
+    def reload(
+        self,
+        command: str | None = None,
+        *,
+        reply: Dialog | dict[str, str] | None = None,
+        timeout: float | None = None,
+        reconnect: bool = True,
+        save_config: bool | None = None,
+        **kwargs: Any,
+    ) -> str:
+        """Reinicia el equipo, responde sus preguntas y espera a que vuelva.
+
+        Por consola espera el arranque en la misma sesión; por SSH reconecta
+        en cuanto el equipo vuelve a aceptar conexiones. ``save_config``
+        responde a "Save? [yes/no]". Devuelve la salida capturada.
+        """
+        return str(self.session.reload(command, reply=reply, timeout=timeout,
+                                       reconnect=reconnect, save_config=save_config, **kwargs))
+
+    def switchover(self, **kwargs: Any) -> dict[str, str]:
+        """Switchover entre RPs (sólo conexiones HA con ``a``/``b``). Devuelve los roles."""
+        sess = self.session
+        if not hasattr(sess, "switchover"):
+            raise StateTransitionError(f"{self.name}: la conexión {self.via!r} no es HA")
+        return dict(sess.switchover(**kwargs))
+
+    @property
+    def roles(self) -> dict[str, str]:
+        """Roles HA por RP, p.ej. ``{"a": "active", "b": "standby"}`` (vacío si no es HA)."""
+        sess = self.backend.cli_session() if self.backend is not None else None
+        return dict(getattr(sess, "roles", {}) or {})
+
     # ------------------------------------------------------------------ #
     # Comandos
     # ------------------------------------------------------------------ #
-    def execute(self, command: str | Sequence[str], **kwargs: Any) -> Any:
-        """Ejecuta uno o varios comandos. Lista -> ``{comando: salida}``."""
+    def execute(
+        self,
+        command: str | Sequence[str],
+        *,
+        reply: Dialog | dict[str, str] | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        """Ejecuta uno o varios comandos. Lista -> ``{comando: salida}``.
+
+        ``reply`` responde preguntas del equipo (``{"\\[confirm\\]": "y"}`` o un
+        :class:`~netfish.session.Dialog`); requiere un backend con estados.
+        Con backends con estados también se aceptan ``timeout``, ``state`` y
+        ``error_patterns``.
+        """
         backend = self._require()
+        kwargs = {**self.command_kwargs, **kwargs}
+        if reply is not None:
+            sess = self.session
+
+            def run(c: str) -> str:
+                return str(sess.execute(c, reply=reply, **kwargs))
+        else:
+
+            def run(c: str) -> str:
+                return str(backend.send_command(c, **kwargs))
+
         if isinstance(command, str):
-            return backend.send_command(command, **kwargs)
-        return {c: backend.send_command(c, **kwargs) for c in command}
+            return run(command)
+        return {c: run(c) for c in command}
 
     def configure(self, config: str | Sequence[str], **kwargs: Any) -> str:
         """Aplica configuración (texto multilínea o lista de líneas)."""

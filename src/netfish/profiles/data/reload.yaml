@@ -1,0 +1,59 @@
+# Netfish activity profile: reload. Read-only commands only.
+name: reload
+description: 'Device reload: state must come back as before'
+features:
+- interface
+- platform
+backup: true
+commands:
+  ios:
+  - show version
+  - show inventory
+  - show ip interface brief
+  - show interfaces
+  - show ip route summary
+  - show cdp neighbors
+  - command: show ip ospf neighbor
+    optional: true
+  - command: show ip bgp summary
+    optional: true
+  - command: show etherchannel summary
+    optional: true
+  - command: show standby brief
+    optional: true
+  - show logging
+  iosxe:
+  - show version
+  - show inventory
+  - show ip interface brief
+  - show interfaces
+  - show ip route summary
+  - show cdp neighbors
+  - command: show ip ospf neighbor
+    optional: true
+  - command: show ip bgp summary
+    optional: true
+  - command: show etherchannel summary
+    optional: true
+  - command: show standby brief
+    optional: true
+  - show logging
+  nxos:
+  - show version
+  - show inventory
+  - show ip interface brief vrf all
+  - show interface
+  - show ip route summary vrf all
+  - show module
+  - show cdp neighbors
+  - command: show ip ospf neighbors vrf all
+    optional: true
+  - command: show bgp all summary vrf all
+    optional: true
+  - command: show port-channel summary
+    optional: true
+  - command: show hsrp brief
+    optional: true
+  - command: show vpc
+    optional: true
+  - show logging logfile

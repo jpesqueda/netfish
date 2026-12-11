@@ -1,0 +1,16 @@
+# Changes this activity is supposed to make. Matching differences are EXPECTED;
+# a declared change that did not happen is FAIL.
+change_id: CHG12345
+expected_changes:
+  R1:
+    interface:
+      Loopback0:
+        enabled: {before: true, after: false}
+        oper_status: {before: up, after: down}
+        line_protocol: {before: up, after: down}
+      GigabitEthernet3:
+        line_protocol: {before: down, after: up}
+  SW1:
+    interface:
+      Ethernet2:
+        line_protocol: {before: down, after: up}

@@ -1,0 +1,8 @@
+# Netfish activity profile: custom. Read-only commands only.
+name: custom
+description: 'Template for user-defined profiles: copy this file and pass it with --profile my_profile.yaml'
+features:
+- interface
+commands:
+  '*':
+  - show version
