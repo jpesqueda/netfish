@@ -1,0 +1,5 @@
+CPU utilization for five seconds: 13%/2%; one minute: 9%; five minutes: 8%
+ PID Runtime(ms)     Invoked      uSecs   5Sec   1Min   5Min TTY Process
+ 159      218343     1162837        187  4.07%  2.02%  1.85%   0 IOSD ipc task
+  74       11290        4006       2818  0.23%  0.07%  0.06%   0 IOSXE-RP Punt Se
+   1           0           2          0  0.00%  0.00%  0.00%   0 Chunk Manager

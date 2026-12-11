@@ -1,8 +1,13 @@
 # Netfish activity profile: health. Read-only commands only.
 name: health
-description: Device health (CPU, memory, environment, logs)
+description: Device health (CPU, memory, interfaces, adjacencies, environment, logs)
 features:
 - platform
+- interface
+optional_features:
+- bgp
+- ospf
+- vlan
 commands:
   ios:
   - show processes cpu sorted

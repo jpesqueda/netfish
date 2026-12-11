@@ -138,6 +138,14 @@ def _build() -> argparse.ArgumentParser:
         if noun == "profiles":
             show = nsub.add_parser("show", help="Show a profile as YAML")
             show.add_argument("name")
+        if noun == "parsers":
+            from . import cli_parsers
+
+            cli_parsers.add_actions(nsub)
+
+    from . import cli_health
+
+    cli_health.add_parsers(sub)
 
     rp = sub.add_parser("reparse", help="Re-run the parsers on a saved snapshot (offline)")
     rp.add_argument("--snapshot", "-s", required=True, type=Path, help="Snapshot directory")
@@ -259,8 +267,16 @@ def _select(tbobj: Any, names: list[str]) -> list[Any]:
 
 
 def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
+    if args.cmd == "parsers" and args.action in ("audit", "test"):
+        from . import cli_parsers
+
+        return cli_parsers.dispatch(args)
     if args.cmd in ("profiles", "features", "parsers"):
         return _list_things(args)
+    if args.cmd == "health":
+        from . import cli_health
+
+        return cli_health.dispatch(args)
     if args.cmd in ("discover", "inventory"):
         from . import cli_discovery
 

@@ -51,11 +51,22 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 - Discovery cache (`~/.netfish/discovery-cache.json`, 7-day TTL, no credentials or
   outputs), `--refresh`, `--no-cache`, `--cache-file`, and `netfish inventory
   list|show|clear-cache`.
+- `netfish health` (live with the `health` profile, or offline with `--snapshot`): CPU,
+  memory, interfaces, BGP/OSPF neighbors and VLANs; a transparent weighted score and
+  coverage; missing data is `UNKNOWN`; a failed critical check fails the device and caps
+  its score. Environment and logs are collected but not assessed yet.
+  `docs/health-check.md`.
+- `netfish parsers audit` (native / Genie / RAW-only per command, with the features that
+  use it) and `netfish parsers test` (parse a saved output). `docs/parser-coverage.md`.
+- Native parsers: IOS/IOS-XE `show processes cpu [sorted]` and `show processes memory
+  [sorted]`, NX-OS `show system resources`.
 - Profile commands accept `requires`, `models` and `families`; profiles accept
   `optional_features`. The `upgrade` and `datacenter` profiles skip vPC/FEX/NVE/EVPN and
   stack commands when the device reports the capability as not configured.
 
 ### Changed
+- The `health` profile also learns `interface`, plus `bgp`, `ospf` and `vlan` when the
+  device has them (optional features).
 - `% Invalid input detected` is classified `COMMAND_NOT_SUPPORTED` (was `COMMAND_ERROR`).
 - `Snapshot` stores `identities`, `discovery` and `capabilities` metadata (empty unless
   discovery ran).
