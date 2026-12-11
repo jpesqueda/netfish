@@ -3,7 +3,21 @@
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-11
+
+Intelligent device discovery and network assurance. Includes the 0.2.1 reliability and
+security fixes. Upgrade notes: [docs/migration-0.3.md](docs/migration-0.3.md).
+
+### Not in this release (see docs/roadmap.md)
+- The large set of new learn features (STP, EtherChannel, HSRP/VRRP, vPC, NVE/VNI,
+  environment, inventory, NTP, CDP/LLDP, ...): commands without a parser stay RAW
+  evidence and are not listed as supported.
+- The advanced interface/routing/L2 comparison engine, SNMP identification, a progress
+  bar in the interactive mode, HTML/Excel health reports.
+- Topology, cross-device validation and drift (0.4.0) and multivendor adapters (0.5.0):
+  only contracts exist.
+- Discovery, capability and health logic is tested with synthetic outputs in each OS's
+  documented format, not with captures from real devices.
 
 ### Fixed (0.2.1 reliability and security)
 - Validation false positives: a validation where every check is `SKIP`, or that has no
