@@ -10,7 +10,7 @@ netfish health --snapshot CHG1/Pre_Checks --json h.json   # offline
 ```
 
 Live runs save the snapshot under `<output>/<change or Health>/Health_<UTC timestamp>/`
-together with `health.json`. Offline runs never change the snapshot. All the collection
+together with `health.json`; the log goes to `<output>/<change or Health>/Logs/`. Offline runs never change the snapshot. All the collection
 options of `pre` apply (`--platform`, `--profile`, `-c`, `--workers`, `--dry-run`,
 discovery cache options, ...).
 
