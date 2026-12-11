@@ -1,0 +1,25 @@
+Cisco Nexus Operating System (NX-OS) Software
+TAC support: http://www.cisco.com/tac
+Copyright (C) 2002-2021, Cisco and/or its affiliates.
+All rights reserved.
+
+Software
+  BIOS: version 07.69
+  NXOS: version 9.3(8)
+  BIOS compile time:  04/08/2021
+  NXOS image file is: bootflash:///nxos.9.3.8.bin
+  NXOS compile time:  8/18/2021 16:00:00 [08/19/2021 00:56:04]
+
+Hardware
+  cisco Nexus9000 C93180YC-EX chassis 
+  Intel(R) Xeon(R) CPU  @ 1.80GHz with 24569968 kB of memory.
+  Processor Board ID FDO21120U8N
+
+  Device name: N9K-1
+  bootflash:   53298520 kB
+Kernel uptime is 120 day(s), 3 hour(s), 25 minute(s), 10 second(s)
+
+Last reset at 123456 usecs after Mon Aug 23 10:00:00 2021
+  Reason: Reset Requested by CLI command reload
+  System version: 9.3(8)
+  Service: 

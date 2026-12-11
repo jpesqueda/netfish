@@ -108,6 +108,21 @@ Phase 6: golden snapshots.
   and integrity; deletes need confirmation or `--yes`.
 - `docs/golden.md`.
 
+Phase 3: native NX-OS parsers.
+
+- Native NX-OS parsers for `show version`, `show interface brief`,
+  `show ip interface brief [vrf all]`, `show ip route [vrf all]`,
+  `show bgp vrf all all summary` (and `show ip bgp summary`), `show ip ospf neighbors`,
+  `show vlan`, `show ip arp [vrf all]` and `show access-lists`. All NX-OS features
+  (`interface`, `platform`, `routing`, `bgp`, `ospf`, `vlan`, `arp`, `acl`) now work without
+  Genie, including on Windows. Genie stays optional.
+- `interface` and `platform` support NX-OS.
+- On the sample outputs, `arp`, `bgp`, `ospf` and `routing` built from the native parsers
+  equal the ones built from Genie's parsers (checked when Genie is installed). For `vlan`
+  and `acl` the native result differs on purpose: Genie reads the `suspend` status of a
+  VLAN without ports as a port named `pend`, and drops named ports such as `eq bgp`.
+- `docs/support-matrix.md`.
+
 Learn features (#2).
 
 - Features `routing`, `bgp`, `ospf`, `vlan`, `arp` y `acl` para `device.learn()`

@@ -95,19 +95,25 @@ def test_load_profile_errors(tmp_path: Path) -> None:
 
 
 def test_profile_snapshot_skips_unsupported_and_optional() -> None:
+    nxos = LAB_DIR.parent.parent / "tests" / "learn_fixtures" / "nxos"
+    nx_out = {"show clock": "1",
+              "show version": (nxos / "version.txt").read_text(encoding="utf-8"),
+              "show interface brief": (nxos / "interface_brief.txt").read_text(encoding="utf-8"),
+              "show ip interface brief vrf all":
+                  (nxos / "ip_interface_brief.txt").read_text(encoding="utf-8")}
     prof = Profile.model_validate({
-        "name": "t", "features": ["interface", "platform"],
+        "name": "t", "features": ["interface", "platform", "pool"],
         "commands": {"*": ["show clock"],
                      "iosxe": [{"command": "show bogus", "optional": True},
                                {"command": "show clock", "compare": True}],
                      "nxos": ["show version"]}})
-    snap = take_snapshot(tb(nx_outputs={"show clock": "1", "show version": "NXOS"}),
-                         profile=prof)
+    snap = take_snapshot(tb(nx_outputs=nx_out), profile=prof)
     r1, nx = snap.captures["R1"], snap.captures["NX1"]
     assert set(r1.features) == {"interface", "platform"} and r1.status is CaptureStatus.SUCCESS
     assert any("show bogus" in s for s in r1.skipped) and "show bogus" not in r1.commands
-    assert nx.features == {} and nx.status is CaptureStatus.SUCCESS
-    assert any("feature interface: not supported on nxos" in s for s in nx.skipped)
+    assert any("feature pool: not supported on iosxe" in s for s in r1.skipped)
+    assert set(nx.features) == {"interface", "platform"} and nx.status is CaptureStatus.SUCCESS
+    assert any("feature pool: not supported on nxos" in s for s in nx.skipped)
     assert set(nx.commands) == {"show clock", "show version"}
     assert snap.profile == "t" and snap.evidence_only == ["show bogus", "show version"]
     assert snap.exit_code() == 0
