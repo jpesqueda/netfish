@@ -94,3 +94,7 @@ class SnapshotExistsError(SnapshotError, FileExistsError):
 
 class SnapshotIntegrityError(SnapshotError):
     """The snapshot manifest is missing, corrupt, or its checksums do not match."""
+
+
+class MissingOutputError(NetfishError, LookupError):
+    """No raw output is available for a command (offline learn/reparse)."""

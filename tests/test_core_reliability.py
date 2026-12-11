@@ -309,12 +309,14 @@ def test_save_roundtrip_with_metadata(tmp_path: Path) -> None:
     manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["schema_version"] == 2 and manifest["change_id"] == "CHG12345"
     assert manifest["expected"]["devices"] == ["R1", "R2"]
-    assert set(manifest["files"]) == {"R1/interface.json", "R1/commands/show_clock.txt"}
+    assert set(manifest["files"]) == {"R1/interface.json", "R1/commands/show_clock.txt",
+                                      "R1/raw/show_ip_interface_brief.txt"}
     assert manifest["captures"]["R2"]["connect_status"] == "CONNECTION_ERROR"
     loaded = Snapshot.load(path)
     assert loaded.integrity is not None and loaded.integrity.verified
     assert loaded.snapshot_id == snap.snapshot_id and loaded.label == "pre"
     assert loaded.features == snap.features and loaded.commands == snap.commands
+    assert loaded.raw == snap.raw and loaded.raw["R1"]["show ip interface brief"] == R1_INTF
     assert loaded.records()["R2"].status is S.CONNECTION_ERROR
     assert loaded.exit_code() is ExitCode.COLLECTION_FAILED
 

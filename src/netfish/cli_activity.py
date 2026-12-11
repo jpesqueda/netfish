@@ -1,0 +1,376 @@
+"""PRE/POST activity commands of the CLI: ``netfish pre``, ``netfish post``, ``netfish compare``.
+
+::
+
+    netfish pre  -hf hosts.txt -u admin --platform iosxe --change CHG12345
+    netfish post -hf hosts.txt -u admin --change CHG12345 --compare
+    netfish compare --pre CHG12345/Pre_Checks --post CHG12345/Post_Checks
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import logging
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .exceptions import SnapshotError, SnapshotExistsError, TestbedError
+from .status import ExitCode, worst_exit
+
+log = logging.getLogger("netfish.cli")
+
+DEFAULT_FEATURES = ("interface", "platform")
+PASSWORD_ENV = "NETFISH_PASSWORD"
+ENABLE_ENV = "NETFISH_ENABLE_PASSWORD"
+
+#: First words of commands allowed in snapshots: read-only operations only.
+_READ_ONLY = ("show", "sh", "display", "dis", "dir", "ping", "traceroute")
+_TMSH_READ_ONLY = ("show", "list")
+
+
+def is_read_only(command: str) -> bool:
+    """True for commands that only read state (``show ...``, ``tmsh list ...``)."""
+    words = command.strip().lower().split()
+    if not words:
+        return False
+    if words[0] == "tmsh":
+        return len(words) > 1 and words[1] in _TMSH_READ_ONLY
+    return words[0] in _READ_ONLY
+
+
+def read_command_file(path: Path) -> list[str]:
+    if not path.is_file():
+        raise TestbedError(f"command file not found: {path}")
+    out: list[str] = []
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if line and not line.startswith(("#", "!")):
+            out.append(line)
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Parser
+# --------------------------------------------------------------------------- #
+def add_parsers(sub: Any) -> None:
+    for phase in ("pre", "post"):
+        p = sub.add_parser(
+            phase, help=f"Take the {phase.upper()} snapshot of a change activity",
+            description=f"Collect the {phase.upper()} state of the network for a change.")
+        _collection_args(p)
+        if phase == "post":
+            p.add_argument("--compare", action="store_true",
+                           help="Compare with the latest PRE snapshot of the activity")
+            p.add_argument("--pre", type=Path,
+                           help="PRE snapshot to compare with (default: latest of the activity)")
+
+    c = sub.add_parser("compare", help="Compare two snapshots offline",
+                       description="Compare a PRE and a POST snapshot without connecting.")
+    c.add_argument("--pre", type=Path, help="PRE snapshot directory")
+    c.add_argument("--post", type=Path, help="POST snapshot directory")
+    c.add_argument("--change", help="Use the latest PRE and POST of this change activity")
+    c.add_argument("--output", "-o", type=Path, default=Path("."),
+                   help="Base directory of change activities (default: .)")
+    c.add_argument("--exclude", "-e", nargs="*", default=[],
+                   help="Extra fields to ignore (fnmatch, e.g. '*.counters')")
+    c.add_argument("--json", type=Path, help="Also write the comparison as JSON here")
+    c.add_argument("--no-verify", action="store_true",
+                   help="Skip the SHA-256 integrity check (not recommended)")
+
+
+def _collection_args(p: argparse.ArgumentParser) -> None:
+    src = p.add_argument_group("devices (one of)")
+    src.add_argument("-ho", "--host", action="append", default=[], metavar="HOST",
+                     help="Device address; repeat or separate with commas")
+    src.add_argument("-hf", "--host-file", type=Path, help="TXT or CSV inventory")
+    src.add_argument("-t", "--testbed", type=Path, help="Testbed YAML")
+    p.add_argument("-d", "--devices", nargs="*", default=[],
+                   help="Only these devices of the inventory/testbed")
+    p.add_argument("--platform", help="Platform for records without one (iosxe, nxos, ios, ...)")
+    cred = p.add_argument_group("credentials")
+    cred.add_argument("-u", "--username", help="Username (inventory files and --host)")
+    cred.add_argument("-p", "--password",
+                      help=f"Password. Prefer the prompt or ${PASSWORD_ENV}: command-line "
+                           "values are visible in shell history and process lists")
+    cred.add_argument("--allow-plaintext", action="store_true",
+                      help="Allow plain-text passwords in the testbed (lab only)")
+    what = p.add_argument_group("what to collect")
+    what.add_argument("-f", "--features", nargs="+",
+                      help=f"Features to learn (default: {' '.join(DEFAULT_FEATURES)})")
+    what.add_argument("-c", "--commands", nargs="*", default=[], help="Raw commands to save")
+    what.add_argument("-cf", "--command-file", type=Path, help="File with one command per line")
+    out = p.add_argument_group("output")
+    out.add_argument("--change", help="Change/activity ID (folder name and metadata)")
+    out.add_argument("-o", "--output", type=Path, default=Path("."),
+                     help="Base directory (default: current directory)")
+    ow = out.add_mutually_exclusive_group()
+    ow.add_argument("--overwrite", action="store_true", help="Replace an existing snapshot")
+    ow.add_argument("--timestamp", action="store_true",
+                    help="Keep older snapshots: write to <Phase>_Checks_<UTC timestamp>")
+    run = p.add_argument_group("execution")
+    run.add_argument("-w", "--workers", type=_positive, default=20,
+                     help="Devices in parallel (default: 20)")
+    run.add_argument("--conn-timeout", type=_positive, default=30,
+                     help="Connection timeout in seconds (default: 30)")
+    run.add_argument("--timeout", type=_positive, default=180,
+                     help="Command timeout in seconds (default: 180)")
+    run.add_argument("--retries", type=_non_negative, default=2,
+                     help="Reconnect attempts after connection errors (default: 2; never "
+                          "after authentication errors)")
+    run.add_argument("--backend", choices=("netmiko", "scrapli"), default="netmiko",
+                     help="Connection library for inventory files (default: netmiko)")
+    run.add_argument("--dry-run", action="store_true",
+                     help="Validate inputs and show the plan without connecting")
+
+
+def _positive(value: str) -> int:
+    try:
+        n = int(value)
+    except ValueError:
+        n = 0
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be a positive integer, not {value!r}")
+    return n
+
+
+def _non_negative(value: str) -> int:
+    try:
+        n = int(value)
+    except ValueError:
+        n = -1
+    if n < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or a positive integer, not {value!r}")
+    return n
+
+
+# --------------------------------------------------------------------------- #
+# Dispatch
+# --------------------------------------------------------------------------- #
+def dispatch(args: argparse.Namespace) -> int:
+    if args.cmd == "compare":
+        return _compare(args)
+    return _collect(args)
+
+
+def _password(args: argparse.Namespace) -> str | None:
+    if args.password:
+        print("warning: a password given with -p/--password is visible in shell history and "
+              f"process lists; prefer the prompt or ${PASSWORD_ENV}", file=sys.stderr)
+        return str(args.password)
+    env = os.environ.get(PASSWORD_ENV)
+    if env:
+        return env
+    if sys.stdin.isatty():
+        return getpass.getpass(f"Password for {args.username}: ")
+    raise TestbedError(f"no password: use the prompt (interactive terminal), ${PASSWORD_ENV} "
+                       "or -p")
+
+
+def _devices(args: argparse.Namespace) -> list[Any]:
+    from . import inventory
+    from .testbed import load
+
+    sources = sum(bool(x) for x in (args.host, args.host_file, args.testbed))
+    if sources != 1:
+        raise TestbedError("give exactly one of -ho/--host, -hf/--host-file or -t/--testbed")
+    if args.testbed:
+        if args.username or args.password:
+            raise TestbedError("-u/-p are not used with -t: put credentials in the testbed")
+        tb = load(args.testbed, allow_plaintext=args.allow_plaintext)
+    else:
+        if args.host_file:
+            records = inventory.read_records(args.host_file)
+        else:
+            hosts = [h.strip() for item in args.host for h in item.split(",") if h.strip()]
+            records = inventory.parse_txt("\n".join(hosts), "--host")
+        records = inventory.validate(records, platform=args.platform)
+        if not args.username:
+            raise TestbedError("-u/--username is required with an inventory file or --host")
+        settings = _backend_settings(args)
+        password = None if args.dry_run else _password(args)
+        tb = inventory.build_testbed(records, username=args.username, password=password,
+                                     enable_password=os.environ.get(ENABLE_ENV),
+                                     backend=args.backend, settings=settings)
+    devices = [tb[n] for n in args.devices] if args.devices else list(tb)
+    if not devices:
+        raise TestbedError("no devices selected")
+    return devices
+
+
+def _backend_settings(args: argparse.Namespace) -> dict[str, Any]:
+    if args.backend == "scrapli":
+        return {"timeout_socket": args.conn_timeout, "timeout_transport": args.conn_timeout,
+                "timeout_ops": args.timeout}
+    return {"conn_timeout": args.conn_timeout, "read_timeout_override": args.timeout}
+
+
+def _commands(args: argparse.Namespace) -> list[str]:
+    cmds = list(args.commands)
+    if args.command_file:
+        cmds += read_command_file(args.command_file)
+    unsafe = [c for c in cmds if not is_read_only(c)]
+    if unsafe:
+        raise TestbedError("only read-only commands (show, display, dir, ping, traceroute, "
+                           "tmsh show/list) are allowed in snapshots; refused: "
+                           + "; ".join(repr(c) for c in unsafe))
+    return list(dict.fromkeys(cmds))
+
+
+def _collect(args: argparse.Namespace) -> int:
+    from .logging_setup import activity_log
+    from .ops import get_feature
+    from .snapshot import take_snapshot
+
+    phase = args.cmd
+    activity = _activity(args.output, args.change)
+    features = list(dict.fromkeys(args.features or DEFAULT_FEATURES))
+    for f in features:
+        get_feature(f)  # unknown feature -> error before connecting
+    commands = _commands(args)
+    try:
+        target = activity.new_snapshot_target(phase, overwrite=args.overwrite,
+                                              timestamp=args.timestamp)
+    except SnapshotExistsError:
+        if not _confirm(f"{activity.snapshot_dir(phase)} already exists. Overwrite it?"):
+            raise
+        target = activity.new_snapshot_target(phase, overwrite=True)
+        args.overwrite = True
+    except SnapshotError as exc:
+        raise TestbedError(str(exc)) from exc
+    pre_dir: Path | None = None
+    if phase == "post" and args.compare:
+        pre_dir = args.pre or activity.latest("pre")  # fail early if there is no PRE
+    devices = _devices(args)
+
+    _banner(f"NETFISH {phase.upper()} SNAPSHOT")
+    _kv([("Change ID", args.change or "-"), ("Devices", len(devices)),
+         ("Features", ", ".join(features)), ("Commands", len(commands)),
+         ("Workers", args.workers), ("Output", target)])
+    if args.dry_run:
+        for dev in devices:
+            print(f"    {dev.name:<24} {dev.os:<8} "
+                  f"{next(iter(dev.connections.values())).address or '-'}")
+        print("\n[dry-run] nothing was collected")
+        return int(ExitCode.OK)
+
+    log_path = activity.logs / f"{phase}.log"
+    started = time.monotonic()
+    with activity_log(log_path):
+        log.info("%s snapshot: change=%s devices=%d features=%s commands=%d", phase,
+                 args.change, len(devices), features, len(commands))
+        snap = take_snapshot(devices, features=features, commands=commands,
+                             workers=args.workers, change_id=args.change, label=phase,
+                             retries=args.retries)
+        for dev in devices:
+            try:
+                dev.disconnect()
+            except Exception as exc:  # cleanup must not hide results
+                log.warning("%s: disconnect failed: %s", dev.name, exc)
+        path = snap.save(target, overwrite=args.overwrite)
+        log.info("snapshot saved to %s status=%s", path, snap.status.value)
+
+    from .cli import _print_capture
+
+    print()
+    _print_capture(snap)
+    summary = snap.summary()
+    _banner("SUMMARY")
+    _kv([("Status", snap.status.value),
+         ("Devices", f"{len(summary['devices_connected'])} connected, "
+                     f"{len(summary['devices_failed'])} failed"),
+         ("Items", f"{summary['items_ok']} ok, {summary['items_failed']} failed"),
+         ("Snapshot", path), ("Log", log_path),
+         ("Execution time", _hms(time.monotonic() - started))])
+    code = snap.exit_code()
+    if pre_dir is not None:
+        print()
+        code = worst_exit(code, _run_compare(pre_dir, path, activity, exclude=[],
+                                             verify=True, json_path=None))
+    return int(code)
+
+
+def _activity(output: Path, change: str | None) -> Any:
+    from .assurance.activity import Activity
+
+    try:
+        return Activity.create(output, change)
+    except SnapshotError as exc:  # invalid change ID: a usage error
+        raise TestbedError(str(exc)) from exc
+
+
+def _compare(args: argparse.Namespace) -> int:
+    activity = _activity(args.output, args.change)
+    if args.change and not (args.pre and args.post):
+        pre = args.pre or activity.latest("pre")
+        post = args.post or activity.latest("post")
+    elif args.pre and args.post:
+        pre, post = args.pre, args.post
+    else:
+        raise TestbedError("give --pre and --post, or --change")
+    return int(_run_compare(pre, post, activity if args.change else None,
+                            exclude=args.exclude, verify=not args.no_verify,
+                            json_path=args.json))
+
+
+def _run_compare(pre: Path, post: Path, activity: Any, *, exclude: list[str], verify: bool,
+                 json_path: Path | None) -> ExitCode:
+    from .assurance.activity import Activity
+    from .logging_setup import activity_log
+    from .snapshot import compare
+
+    log_ctx = activity_log(activity.logs / "comparison.log") if isinstance(
+        activity, Activity) else _null()
+    with log_ctx:
+        log.info("compare pre=%s post=%s", pre, post)
+        report = compare(pre, post, exclude=exclude, verify=verify)
+        log.info("comparison status=%s issues=%d", report.status.value, len(report.issues))
+    _banner("NETFISH PRE/POST COMPARISON")
+    _kv([("PRE", pre), ("POST", post)])
+    print()
+    print(report)
+    data = json.dumps(report.to_dict(), indent=2, ensure_ascii=False, default=str)
+    if isinstance(activity, Activity):
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        activity.diffs.mkdir(parents=True, exist_ok=True)
+        out = activity.diffs / f"compare_{stamp}.json"
+        out.write_text(data, encoding="utf-8")
+        (activity.diffs / f"compare_{stamp}.txt").write_text(str(report), encoding="utf-8")
+        print(f"\nComparison saved to {out}")
+    if json_path:
+        json_path.write_text(data, encoding="utf-8")
+    return report.exit_code
+
+
+class _null:
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+def _confirm(question: str) -> bool:
+    from .cli import _confirm as confirm
+
+    return confirm(question)
+
+
+def _banner(title: str) -> None:
+    line = "=" * 68
+    print(f"{line}\n{title.center(68).rstrip()}\n{line}")
+
+
+def _kv(rows: list[tuple[str, Any]]) -> None:
+    for key, value in rows:
+        print(f"    {key:<16}: {value}")
+
+
+def _hms(seconds: float) -> str:
+    s = int(round(seconds))
+    return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"

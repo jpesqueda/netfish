@@ -33,6 +33,25 @@ Network Change Assurance (0.2.0), phase 1: core reliability.
 - Mock backend failure simulation: `fail_auth`, `fail_timeout`, `timeout_commands`.
 - `docs/exit-codes.md`.
 
+Phase 2: PRE/POST activities.
+
+- `netfish pre`, `netfish post [--compare]` and `netfish compare` with the
+  `<CHANGE>/Pre_Checks|Post_Checks|Diffs|Logs` layout. Devices from `-ho/--host`,
+  `-hf/--host-file` (TXT or CSV) or `-t/--testbed`; `--platform`, `-cf/--command-file`,
+  `--conn-timeout`, `--timeout`, `--retries`, `--backend`, `--dry-run`.
+- `netfish.inventory`: TXT/CSV inventories validated before connecting (addresses,
+  hostnames, duplicates, unsupported platforms, all reported at once).
+- Credentials for inventories: interactive prompt, `NETFISH_PASSWORD`
+  (`NETFISH_ENABLE_PASSWORD`), or `-p` with a warning. Never written to snapshots or logs.
+- Only read-only commands (`show`, `display`, `dir`, `ping`, `traceroute`,
+  `tmsh show/list`) are accepted in snapshots.
+- Raw output of every command behind a feature is saved (`<device>/raw/`), even when its
+  parser fails. `netfish reparse` / `netfish.snapshot.reparse()` rebuild features offline
+  into a new snapshot and never modify the original.
+- Connection retries with exponential backoff (`take_snapshot(retries=, backoff=)`);
+  authentication errors are never retried.
+- Log files per activity step with secret redaction (`netfish.logging_setup`).
+
 ### Changed
 - Exit codes of `learn` and `diff` follow the table in `docs/exit-codes.md` (3 = collection
   failure, 4 = incomplete). `exec` and `run` are unchanged.
