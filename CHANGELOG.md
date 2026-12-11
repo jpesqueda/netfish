@@ -3,7 +3,21 @@
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-11
+
+Intelligent device discovery and network assurance. Includes the 0.2.1 reliability and
+security fixes. Upgrade notes: [docs/migration-0.3.md](docs/migration-0.3.md).
+
+### Not in this release (see docs/roadmap.md)
+- The large set of new learn features (STP, EtherChannel, HSRP/VRRP, vPC, NVE/VNI,
+  environment, inventory, NTP, CDP/LLDP, ...): commands without a parser stay RAW
+  evidence and are not listed as supported.
+- The advanced interface/routing/L2 comparison engine, SNMP identification, a progress
+  bar in the interactive mode, HTML/Excel health reports.
+- Topology, cross-device validation and drift (0.4.0) and multivendor adapters (0.5.0):
+  only contracts exist.
+- Discovery, capability and health logic is tested with synthetic outputs in each OS's
+  documented format, not with captures from real devices.
 
 ### Fixed (0.2.1 reliability and security)
 - Validation false positives: a validation where every check is `SKIP`, or that has no
@@ -65,6 +79,22 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   testbeds/discovery) that run the same code as the direct commands; B/Q navigation,
   safe Ctrl+C, no blocking without a terminal, session memory without writing
   credentials. Rich is optional (`netfish[interactive]`). `docs/interactive-mode.md`.
+- HTML report version 2: executive summary with separate device / validation / change
+  counters, an expandable activity tree (device, feature, object, raw commands,
+  configuration), search, status/platform/model filters, side-by-side and unified diffs,
+  light and dark mode, network health of the POST snapshot (informational). Still one
+  offline file; the only script is allowed by its SHA-256 hash in the CSP.
+  `docs/html-reports.md`.
+- The report model gains `tree`, `summary` and `health`, shared by every format.
+- `netfish support`: support level per platform (DISCOVERY, CONNECT, EXECUTE, RAW, PARSE,
+  LEARN, VALIDATE, ASSURANCE) with the evidence for each level.
+- Contracts for 0.4/0.5 (not implemented): `netfish.topology` data models and protocols
+  for topology, cross-device rules and drift; `netfish.vendors` adapter registry derived
+  from the existing tables. `netfish topology` and `netfish drift` only report that they
+  are planned. `docs/roadmap.md`.
+- Profiles accept `required_features` as an alias of `features`.
+- CI: coverage threshold (90%), CLI smoke tests, wheel and sdist install tests on Windows
+  and Linux, `pip-audit` of the runtime dependencies.
 - Profile commands accept `requires`, `models` and `families`; profiles accept
   `optional_features`. The `upgrade` and `datacenter` profiles skip vPC/FEX/NVE/EVPN and
   stack commands when the device reports the capability as not configured.

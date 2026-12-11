@@ -15,7 +15,7 @@ can gate a pipeline.
 | Format | File | Notes |
 |---|---|---|
 | `json` | `.json` | the report model; every other format is rendered from it |
-| `html` | `.html` | one self-contained file: inline CSS, no JavaScript, no external resources, a Content-Security-Policy that blocks scripts; every value is HTML-escaped |
+| `html` | `.html` | one self-contained file (version 2): dashboard, expandable activity tree, filters, search, side-by-side and unified diffs, light/dark mode. See [html-reports.md](html-reports.md) |
 | `xlsx` | `.xlsx` | sheets Summary, Devices, Validation, Changes, Not compared. Needs `pip install "netfish[excel]"`. Text that Excel would read as a formula (`=`, `+`, `-`, `@`, tab, CR) is written with a leading apostrophe |
 | `junit` | `.junit.xml` | one test suite per device; FAIL/CHANGE are failures, ERROR/PARTIAL/UNSUPPORTED are errors, SKIP is skipped |
 

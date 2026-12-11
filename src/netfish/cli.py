@@ -146,6 +146,10 @@ def _build() -> argparse.ArgumentParser:
     from . import cli_health
 
     cli_health.add_parsers(sub)
+    sp = sub.add_parser("support", help="Support level of each platform, with evidence")
+    sp.add_argument("--json", action="store_true", help="Print JSON")
+    for planned in ("topology", "drift"):
+        sub.add_parser(planned, help="(planned for 0.4.0; not available yet)")
     sub.add_parser("interactive", help="Menu-driven interactive mode (also: netfish with no "
                                        "arguments on a terminal)")
 
@@ -170,7 +174,13 @@ def _build() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    if (sys.argv[1:] if argv is None else argv) == []:
+    raw = sys.argv[1:] if argv is None else argv
+    if raw and raw[0] in ("topology", "drift"):  # planned commands: any arguments
+        from .topology import not_available
+
+        print(f"error: {not_available('netfish ' + raw[0])}", file=sys.stderr)
+        return int(ExitCode.INVALID_INPUT)
+    if raw == []:
         from .interactive import is_interactive
 
         if is_interactive():
@@ -286,6 +296,19 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
         return cli_parsers.dispatch(args)
     if args.cmd in ("profiles", "features", "parsers"):
         return _list_things(args)
+    if args.cmd == "support":
+        from .support import SupportLevel, support_matrix
+
+        matrix = support_matrix()
+        if args.json:
+            print(json.dumps([m.to_dict() for m in matrix], indent=2))
+            return 0
+        levels = list(SupportLevel)
+        _table(("Platform", "Vendor", *(lv.value for lv in levels)),
+               [(m.platform, m.vendor, *("yes" if lv in m.levels else "-" for lv in levels))
+                for m in matrix])
+        print("\nEvidence per level: netfish support --json; see docs/support-matrix.md")
+        return 0
     if args.cmd == "interactive":
         from .interactive import is_interactive, run
 

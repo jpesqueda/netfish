@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netfish"
-version = "0.2.0"
+version = "0.3.0"
 description = "Network change assurance and test automation, 100% native on Windows: PRE/POST snapshots, validation, reports, golden baselines, parsers, learn and a test runner."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -47,7 +47,7 @@ interactive = ["rich>=13"]
 excel = ["openpyxl>=3.1"]
 nornir = ["nornir>=3.4", "nornir-netmiko>=1.0"]
 genie = ["genie.libs.parser>=24.1", "packaging>=23", "netaddr>=0.10", "xmltodict>=0.13"]
-all = ["netfish[templates,ssh,netmiko,scrapli,keyring,nornir,genie,excel]"]
+all = ["netfish[templates,ssh,netmiko,scrapli,keyring,nornir,genie,excel,interactive]"]
 dev = [
     "netfish[templates,excel]",
     "pytest>=8",

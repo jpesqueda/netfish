@@ -21,7 +21,7 @@ class HealthStatus(str, Enum):
     UNKNOWN = "UNKNOWN"
     #: the function is not present on the device (evidence in the snapshot)
     NOT_APPLICABLE = "NOT_APPLICABLE"
-    #: no data source in this snapshot, or no parser for the platform yet
+    #: no parser for the platform yet, or a function Netfish cannot assess yet
     NOT_ASSESSED = "NOT_ASSESSED"
 
     def __str__(self) -> str:
@@ -272,8 +272,8 @@ def _out(status: HealthStatus, message: str, value: Any = None, source: str = ""
 def _missing(src: _Source, what: str) -> CheckOutcome:
     if src.state == "unsupported":
         return _out(S.NOT_ASSESSED, f"{what}: {src.detail}")
-    if src.state == "absent":
-        return _out(S.NOT_ASSESSED, f"{what}: {src.detail}")
+    if src.state == "absent":  # the snapshot lacks the data: unknown, never a pass
+        return _out(S.UNKNOWN, f"{what}: {src.detail} in this snapshot")
     if src.state == "skipped":
         return _out(S.UNKNOWN, f"{what}: {src.detail}", source=src.name)
     return _out(S.UNKNOWN, f"{what}: {src.detail}", source=src.name)

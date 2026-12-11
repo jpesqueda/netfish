@@ -28,7 +28,7 @@ from .snapshot import Snapshot, compare, take_snapshot
 from .testbed import Testbed
 from .testbed import load as load_testbed
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "BaseParser",
