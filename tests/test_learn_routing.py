@@ -182,11 +182,12 @@ def test_learn_nxos_with_genie() -> None:
     assert info["acl"]["MGMT-IN"]["aces"]["10"]["entry"] == "permit tcp 10.0.0.0/24 any eq 22"
 
 
-def test_nxos_without_genie_is_clear(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_nxos_works_without_genie(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """0.2.0: NX-OS features use native parsers; Genie is optional."""
     import netfish.genie_compat as gc
 
     monkeypatch.setattr(gc, "genie_available", lambda: False)
     raw = (NXOS_DIR / "bgp.txt").read_text(encoding="utf-8")
-    with pytest.raises(Exception, match="no obtuvo datos"):
-        get_feature("bgp")(None, os="nxos").learn(
-            outputs={"show bgp vrf all all summary": raw})
+    feat = get_feature("bgp")(None, os="nxos").learn(
+        outputs={"show bgp vrf all all summary": raw})
+    assert feat.info["vrf"]["default"]["neighbors"]["10.0.0.2"]["state"] == "established"

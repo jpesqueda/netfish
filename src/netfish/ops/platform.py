@@ -14,6 +14,7 @@ class Platform(Feature):
         "iosxe": ("show version",),
         "ios": ("show version",),
         "eos": ("show version",),
+        "nxos": ("show version",),
     }
     diff_exclude = ("uptime",)
 
@@ -32,6 +33,19 @@ class Platform(Feature):
 
     build_iosxe = _cisco
     build_ios = _cisco
+
+    def build_nxos(self, parsed: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        v = parsed["show version"]["version"]
+        return _clean({
+            "os": v.get("os"),
+            "version": v.get("version"),
+            "model": v.get("chassis"),
+            "serial": v.get("serial"),
+            "hostname": v.get("hostname"),
+            "uptime": v.get("uptime"),
+            "image": v.get("image"),
+            "memory_kb": v.get("memory_kb"),
+        })
 
     def build_eos(self, parsed: dict[str, dict[str, Any]]) -> dict[str, Any]:
         v = parsed["show version"]

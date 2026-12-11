@@ -1,0 +1,33 @@
+
+--------------------------------------------------------------------------------
+Port   VRF          Status IP Address                              Speed    MTU
+--------------------------------------------------------------------------------
+mgmt0  --           up     192.168.1.10                            1000     1500
+
+--------------------------------------------------------------------------------
+Ethernet      VLAN    Type Mode   Status  Reason                   Speed     Port
+Interface                                                                    Ch #
+--------------------------------------------------------------------------------
+Eth1/1        --      eth  routed up      none                       10G(D) --
+Eth1/2        --      eth  routed up      none                       10G(D) --
+Eth1/3        1       eth  access up      none                       10G(D) --
+Eth1/4        1       eth  access down    Link not connected         auto(D) --
+Eth1/5        1       eth  access down    Administratively down      auto(D) --
+Eth1/10       10      eth  trunk  up      none                       10G(D) 10
+
+--------------------------------------------------------------------------------
+Port-channel VLAN    Type Mode   Status  Reason                    Speed   Protocol
+Interface                                                                  
+--------------------------------------------------------------------------------
+Po10         1       eth  trunk  up      none                       a-10G(D)  lacp
+
+--------------------------------------------------------------------------------
+Interface     Secondary VLAN(Type)                    Status Reason                 
+--------------------------------------------------------------------------------
+Vlan1         --                                      down   Administratively down  
+Vlan10        --                                      up     --                     
+
+--------------------------------------------------------------------------------
+Interface     Status     Description
+--------------------------------------------------------------------------------
+loopback0     up         --

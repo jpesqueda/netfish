@@ -205,10 +205,10 @@ Inventories can be TXT (`address` or `name address [platform]` per line) or CSV
 
 Features incluidos:
 
-| Feature    | iosxe / ios | eos | nxos (Genie) | Qué guarda                                         | Se ignora en el diff |
+| Feature    | iosxe / ios | eos | nxos         | Qué guarda                                         | Se ignora en el diff |
 |------------|:-----------:|:---:|:------------:|----------------------------------------------------|----------------------|
-| `interface`| ✓           | ✓   |              | estado e IPv4 por interfaz                         |                      |
-| `platform` | ✓           | ✓   |              | modelo, versión, serie                             | `uptime`             |
+| `interface`| ✓           | ✓   | ✓            | estado e IPv4 por interfaz                         |                      |
+| `platform` | ✓           | ✓   | ✓            | modelo, versión, serie                             | `uptime`             |
 | `routing`  | ✓           | ✓   | ✓            | rutas IPv4 por VRF: protocolo, AD, métrica, next hops |                   |
 | `bgp`      | ✓           | ✓   | ✓            | router-id, AS local, vecinos (AS, estado, prefijos) | `up_down`           |
 | `ospf`     | ✓           | ✓   | ✓            | vecinos por VRF e interfaz (estado, rol DR/BDR)    |                      |
@@ -218,8 +218,9 @@ Features incluidos:
 | `pool`     |             |     |              | pools de F5 LTM                                    | contadores           |
 
 Los parsers de IOS-XE devuelven las mismas claves que Genie (un script escrito
-para Genie funciona igual). En NX-OS se usan los parsers de Genie, así que hace
-falta `pip install "netfish[genie]"`. El modelo de cada feature es el mismo en
+para Genie funciona igual). NX-OS uses native parsers too (no Genie or pyATS needed, also
+on Windows); see [docs/support-matrix.md](docs/support-matrix.md) for the evidence behind
+each one. El modelo de cada feature es el mismo en
 todas las plataformas, así se puede comparar un IOS-XE con un EOS.
 
 ```python

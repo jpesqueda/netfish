@@ -20,6 +20,7 @@ class Interface(Feature):
         "iosxe": ("show ip interface brief",),
         "ios": ("show ip interface brief",),
         "eos": ("show ip interface brief",),
+        "nxos": ("show interface brief", "show ip interface brief vrf all"),
     }
 
     def _from_ip_int_brief(self, parsed: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -51,4 +52,27 @@ class Interface(Feature):
             }
             if i.get("mtu"):
                 out[name]["mtu"] = i["mtu"]
+        return out
+
+    def build_nxos(self, parsed: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        brief = parsed.get("show interface brief", {}).get("interface", {})
+        l3: dict[str, Any] = {}
+        for vrf in (parsed.get("show ip interface brief vrf all", {}).get("vrf") or {}).values():
+            l3.update(vrf.get("interface") or {})
+        out: dict[str, Any] = {}
+        for name in sorted(set(brief) | set(l3)):
+            b, ip = brief.get(name, {}), l3.get(name, {})
+            if b:
+                enabled = not b.get("admin_down") and b.get("status") != "disabled"
+                oper = "up" if b.get("status") == "up" else "down"
+            else:
+                enabled = ip.get("admin") == "up"
+                oper = "up" if ip.get("link") == "up" else "down"
+            protocol = ip.get("protocol") or oper
+            out[name] = {
+                "enabled": enabled,
+                "oper_status": oper,
+                "line_protocol": "up" if protocol == "up" else "down",
+                "ipv4": ip.get("ip_address") or b.get("ip_address"),
+            }
         return out
