@@ -37,13 +37,15 @@ ttp = ["ttp>=0.9"]
 textfsm = ["textfsm>=1.1"]
 templates = ["ttp>=0.9", "textfsm>=1.1"]
 netmiko = ["netmiko>=4.3"]
+# backend "native" por SSH (Telnet no necesita nada extra)
+ssh = ["paramiko>=3.4"]
 # scrapli >= 2026.10 trae binarios nativos sin wheel para Windows: se fija la rama pura.
 scrapli = ["scrapli[paramiko]>=2024.1.30,<2026.3"]
 keyring = ["keyring>=24"]
 excel = ["openpyxl>=3.1"]
 nornir = ["nornir>=3.4", "nornir-netmiko>=1.0"]
 genie = ["genie.libs.parser>=24.1", "packaging>=23", "netaddr>=0.10", "xmltodict>=0.13"]
-all = ["netfish[templates,netmiko,scrapli,keyring,nornir,genie,excel]"]
+all = ["netfish[templates,ssh,netmiko,scrapli,keyring,nornir,genie,excel]"]
 dev = [
     "netfish[templates,excel]",
     "pytest>=8",
@@ -95,5 +97,5 @@ strict = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["ttp.*", "textfsm.*", "netmiko.*", "nornir.*", "nornir_netmiko.*", "scrapli.*", "keyring.*", "genie.*", "yaml.*", "openpyxl", "openpyxl.*"]
+module = ["ttp.*", "textfsm.*", "netmiko.*", "nornir.*", "nornir_netmiko.*", "scrapli.*", "keyring.*", "genie.*", "yaml.*", "paramiko.*", "openpyxl", "openpyxl.*"]
 ignore_missing_imports = true

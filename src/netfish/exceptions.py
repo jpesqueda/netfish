@@ -54,6 +54,26 @@ class FeatureNotSupportedError(NetfishError, LookupError):
     """learn() de un feature no soportado para el OS del dispositivo."""
 
 
+class SessionTimeoutError(DeviceConnectionError, TimeoutError):
+    """No llegó el prompt (o el diálogo esperado) antes del timeout.
+
+    ``buffer`` contiene la última salida recibida, útil para depurar patrones.
+    """
+
+    def __init__(self, message: str, buffer: str = "") -> None:
+        self.buffer = buffer
+        tail = buffer[-300:].replace("\r", "")
+        super().__init__(f"{message}\n--- últimos datos recibidos ---\n{tail}" if tail else message)
+
+
+class ChannelClosedError(DeviceConnectionError):
+    """El equipo cerró la sesión (p.ej. durante un reload)."""
+
+
+class StateTransitionError(DeviceConnectionError):
+    """No se pudo llevar la sesión al estado pedido (enable, config, ...)."""
+
+
 # --------------------------------------------------------------------------- #
 # 0.2.0: finer-grained collection errors (all keep DeviceConnectionError as
 # base, so existing ``except DeviceConnectionError`` handlers still catch them).

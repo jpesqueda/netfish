@@ -108,6 +108,19 @@ Phase 6: golden snapshots.
   and integrity; deletes need confirmation or `--yes`.
 - `docs/golden.md`.
 
+Unicon-style sessions (#1).
+
+- `netfish.session`: sesiones CLI con máquina de estados (estilo Unicon, diseño propio):
+  detección de prompt, `enable`/`disable`/`goto`, diálogos (`Dialog`, `Statement`),
+  detección de errores, paginado, `learn_hostname`.
+- Backend `native` sobre SSH (Paramiko, extra `ssh`) o Telnet propio (sin `telnetlib`),
+  con consola por terminal server (`console: true`).
+- `Device.reload()` con respuestas automáticas y reconexión (consola o SSH).
+- Conexiones HA con `a`/`b`: roles activo/standby y `Device.switchover()`.
+- `Device.execute(..., reply=...)`, `Device.state`, `Device.reconnect()`, `connect(retries=)`.
+- Sesión con estados también sobre Netmiko (`reply=`, `enable()`, `reload()`).
+- Mock con `simulate`: equipo y chasis HA simulados para probar todo sin red.
+
 ### Changed
 - Exit codes of `learn` and `diff` follow the table in `docs/exit-codes.md` (3 = collection
   failure, 4 = incomplete). `exec` and `run` are unchanged.

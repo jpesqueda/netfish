@@ -19,6 +19,7 @@ Es un diseño propio, inspirado en pyATS, que no copia su código.
 ```powershell
 py -m pip install netfish                 # núcleo (pydantic + PyYAML)
 py -m pip install "netfish[netmiko,keyring]"
+py -m pip install "netfish[ssh]"          # backend native (estados, reload, HA) por SSH
 py -m pip install "netfish[all]"          # + scrapli, nornir, TTP/TextFSM, genie
 ```
 
@@ -72,6 +73,73 @@ Backends: **Netmiko** (Paramiko) y **Scrapli** con transporte `paramiko` (el tra
 `system` de Scrapli no funciona en Windows y se rechaza). Scrapli queda fijado a `<2026.3`
 porque las versiones desde 2026.10 traen binarios nativos sin wheel para Windows.
 El backend **mock** responde con salidas grabadas en `.txt` y sirve para tests y CI sin red.
+
+## Sesiones con estados: enable, diálogos, reload, consola y HA
+
+El backend **`native`** maneja la CLI con una máquina de estados propia (Python puro, sin
+`pty`/`termios`, nativo en Windows): detecta el prompt (`disable`, `enable`, `config`,
+`rommon`...), entra en enable con `enable_password`, responde preguntas del equipo,
+reinicia y reconecta, y habla con consolas por terminal server (Telnet sin `telnetlib`).
+SSH usa Paramiko: `pip install "netfish[ssh]"`.
+
+```yaml
+devices:
+  R1:
+    os: iosxe
+    credentials:
+      default: {username: admin, password: "%KEYRING{lab:admin}", enable_password: "%ENV{EN}"}
+    connections:
+      cli:                         # SSH directo
+        protocol: ssh
+        ip: 10.0.0.1
+        backend: native
+        settings: {learn_hostname: true, connect_retries: 2, connect_retry_wait: 10}
+      console:                     # línea de consola en un terminal server
+        protocol: telnet
+        ip: ts1.lab
+        port: 2003
+        backend: native
+        settings: {console: true, login_timeout: 90, reload_timeout: 1200}
+      ha:                          # dos RPs: activo/standby
+        backend: native
+        settings: {console: true}
+        a: {protocol: telnet, ip: ts1.lab, port: 2003}
+        b: {protocol: telnet, ip: ts1.lab, port: 2004}
+```
+
+```python
+from netfish.session import Dialog, Statement
+
+r1 = tb["R1"]
+r1.connect(via="console")
+r1.state                                         # 'enable'
+r1.disable(); r1.enable()                        # usa enable_password si la pide
+r1.execute("clear counters", reply={r"\[confirm\]": "y"})
+r1.execute("copy run flash:bk.cfg", reply=Dialog([
+    Statement(r"Destination filename \[.*\]\?", action=""),
+]), timeout=120)
+r1.reload(save_config=False)                     # responde "Save?"/"[confirm]" y espera el arranque
+r1.reconnect()
+
+r1.connect(via="ha")
+r1.roles                                         # {'a': 'active', 'b': 'standby'}
+r1.switchover()                                  # {'a': 'standby', 'b': 'active'}
+```
+
+- **Diálogos**: `Statement(patrón, action=..., eol=, loop_continue=, reset_timer=, max_hits=)`;
+  la acción puede ser texto con `{password}`/`{enable_password}` (nunca se loguean) o una función.
+  Ya vienen respondidos el paginado `--More--`, el login, "Press RETURN", el setup inicial y las
+  preguntas de reload/switchover.
+- **Errores**: `% Invalid input` y similares lanzan `CommandError`; `error_patterns=[]` lo desactiva.
+- **Timeouts**: `SessionTimeoutError` incluye la última salida recibida para depurar el patrón.
+- **Plataformas**: iosxe/ios, nxos, iosxr (commit automático), eos, asa, junos, linux y una
+  genérica. Se añaden con `register_platform(PlatformSpec(...))`.
+- Con **Netmiko** también funcionan `reply=`, `enable()` y `reload()` (se monta la sesión sobre
+  el canal de Netmiko y se vuelve a llamar a `ConnectHandler` tras el reload).
+- `connect(retries=, retry_wait=)` (o `connect_retries` en el testbed) vale para cualquier backend.
+
+Para probar todo esto sin equipos, el mock acepta `simulate`: un equipo simulado con prompt,
+enable, config, `[confirm]`, reload y chasis HA (ver `examples/session_example.py`).
 
 ## learn + diff (antes/después de un cambio)
 
