@@ -69,6 +69,19 @@ def add_parsers(sub: Any) -> None:
                            help="Compare with the latest PRE snapshot of the activity")
             p.add_argument("--pre", type=Path,
                            help="PRE snapshot to compare with (default: latest of the activity)")
+            _validation_args(p)
+
+    v = sub.add_parser("validate", help="Validate a snapshot with YAML rules / expected changes",
+                       description="Validate a POST snapshot offline, optionally against a PRE.")
+    v.add_argument("--snapshot", "-s", type=Path, help="Snapshot to validate (POST)")
+    v.add_argument("--pre", type=Path, help="PRE snapshot (needed for cross-snapshot rules and "
+                                            "expected changes)")
+    v.add_argument("--change", help="Use the latest PRE and POST of this change activity")
+    v.add_argument("--output", "-o", type=Path, default=Path("."),
+                   help="Base directory of change activities (default: .)")
+    v.add_argument("--json", type=Path, help="Also write the results as JSON here")
+    v.add_argument("--no-verify", action="store_true", help="Skip the integrity check")
+    _validation_args(v, standalone=True)
 
     c = sub.add_parser("compare", help="Compare two snapshots offline",
                        description="Compare a PRE and a POST snapshot without connecting.")
@@ -82,6 +95,19 @@ def add_parsers(sub: Any) -> None:
     c.add_argument("--json", type=Path, help="Also write the comparison as JSON here")
     c.add_argument("--no-verify", action="store_true",
                    help="Skip the SHA-256 integrity check (not recommended)")
+
+
+def _validation_args(p: argparse.ArgumentParser, standalone: bool = False) -> None:
+    g = p.add_argument_group("validation")
+    if not standalone:
+        g.add_argument("--validate", action="store_true",
+                       help="Validate the POST snapshot (implies --compare); needs --rules "
+                            "and/or --expected")
+    g.add_argument("--rules", "-r", type=Path,
+                   help="Validation rules YAML (implies --validate on post)")
+    g.add_argument("--expected", "-e", type=Path,
+                   help="Expected changes YAML (implies --validate on post)")
+    g.add_argument("--strict", action="store_true", help="WARNING results fail (exit 1)")
 
 
 def _collection_args(p: argparse.ArgumentParser) -> None:
@@ -161,7 +187,72 @@ def _non_negative(value: str) -> int:
 def dispatch(args: argparse.Namespace) -> int:
     if args.cmd == "compare":
         return _compare(args)
+    if args.cmd == "validate":
+        return _validate_cmd(args)
     return _collect(args)
+
+
+def _load_validation(args: argparse.Namespace) -> tuple[Any, list[Any]]:
+    """Rules and expected changes, validated before anything else runs."""
+    from .validation import load_expected, load_rules
+
+    if not (args.rules or args.expected):
+        raise TestbedError("validation needs --rules and/or --expected")
+    rules = load_rules(args.rules) if args.rules else None
+    expected = load_expected(args.expected)[1] if args.expected else []
+    return rules, expected
+
+
+def _validate_cmd(args: argparse.Namespace) -> int:
+    activity = _activity(args.output, args.change)
+    rules, expected = _load_validation(args)
+    if args.change:
+        post = args.snapshot or activity.latest("post")
+        pre = args.pre or (activity.latest("pre") if activity.snapshots("pre") else None)
+    elif args.snapshot:
+        post, pre = args.snapshot, args.pre
+    else:
+        raise TestbedError("give --snapshot (and optionally --pre), or --change")
+    return int(_run_validation(post, pre, rules, expected, activity if args.change else None,
+                               strict=args.strict, verify=not args.no_verify,
+                               json_path=args.json))
+
+
+def _run_validation(post_dir: Path, pre_dir: Path | None, rules: Any, expected: list[Any],
+                    activity: Any, *, strict: bool, verify: bool,
+                    json_path: Path | None) -> ExitCode:
+    from .assurance.activity import Activity
+    from .logging_setup import activity_log
+    from .snapshot import Snapshot
+    from .validation import validate
+
+    ctx = activity_log(activity.logs / "validation.log") if isinstance(
+        activity, Activity) else _null()
+    with ctx:
+        post = Snapshot.load(post_dir, verify=verify)
+        pre = Snapshot.load(pre_dir, verify=verify) if pre_dir else None
+        report = validate(post, pre=pre, rules=rules, expected=expected, strict=strict)
+        for r in report.results:
+            if r.status.severity >= report.status.severity and r.status.value != "PASS":
+                log.info("%s %s/%s %s: %s", r.status.value, r.device, r.feature, r.path,
+                         r.message)
+        log.info("validation status=%s", report.status.value)
+    _banner("NETFISH ACTIVITY VALIDATION")
+    _kv([("Change ID", post.change_id or "-"), ("PRE", pre_dir or "-"), ("POST", post_dir)])
+    print()
+    print(report)
+    data = json.dumps(report.to_dict(), indent=2, ensure_ascii=False, default=str)
+    if isinstance(activity, Activity):
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        out_dir = activity.root / "Validations"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out = out_dir / f"validation_{stamp}.json"
+        out.write_text(data, encoding="utf-8")
+        (out_dir / f"validation_{stamp}.txt").write_text(str(report), encoding="utf-8")
+        print(f"\nValidation saved to {out}")
+    if json_path:
+        json_path.write_text(data, encoding="utf-8")
+    return report.exit_code
 
 
 def _password(args: argparse.Namespace) -> str | None:
@@ -252,7 +343,12 @@ def _collect(args: argparse.Namespace) -> int:
     except SnapshotError as exc:
         raise TestbedError(str(exc)) from exc
     pre_dir: Path | None = None
-    if phase == "post" and args.compare:
+    rules: Any = None
+    expected: list[Any] = []
+    validating = phase == "post" and bool(args.validate or args.rules or args.expected)
+    if validating:
+        rules, expected = _load_validation(args)
+    if phase == "post" and (args.compare or validating):
         pre_dir = args.pre or activity.latest("pre")  # fail early if there is no PRE
     devices = _devices(args)
 
@@ -301,10 +397,15 @@ def _collect(args: argparse.Namespace) -> int:
          ("Snapshot", path), ("Log", log_path),
          ("Execution time", _hms(time.monotonic() - started))])
     code = snap.exit_code()
-    if pre_dir is not None:
+    if pre_dir is not None and not validating:
         print()
         code = worst_exit(code, _run_compare(pre_dir, path, activity, exclude=[],
                                              verify=True, json_path=None))
+    if validating:
+        print()
+        code = worst_exit(code, _run_validation(path, pre_dir, rules, expected, activity,
+                                                strict=args.strict, verify=True,
+                                                json_path=None))
     return int(code)
 
 
