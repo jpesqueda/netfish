@@ -115,6 +115,54 @@ def add_parsers(sub: Any) -> None:
     r.add_argument("--title", help="Report title")
     r.add_argument("--no-verify", action="store_true", help="Skip the integrity check")
 
+    g = sub.add_parser("golden", help="Manage golden (baseline) snapshots",
+                       description="Named, verified baselines of a known-good state. Store: "
+                                   "--store, $NETFISH_GOLDEN_DIR or ~/.netfish/golden.")
+    gsub = g.add_subparsers(dest="golden_cmd", required=True)
+
+    def store_arg(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--store", type=Path, help="Golden store directory")
+
+    gc = gsub.add_parser("create", help="Save a snapshot as a golden baseline")
+    gc.add_argument("name")
+    gc.add_argument("--from", dest="source", type=Path,
+                    help="Snapshot directory (default: latest POST of --change)")
+    gc.add_argument("--change", help="Take the latest POST snapshot of this activity")
+    gc.add_argument("--output", "-o", type=Path, default=Path("."),
+                    help="Base directory of change activities (default: .)")
+    gc.add_argument("--description", "-d", default="", help="Free text")
+    gc.add_argument("--overwrite", action="store_true", help="Replace an existing golden")
+    gc.add_argument("--allow-partial", action="store_true",
+                    help="Accept a snapshot whose capture is not complete")
+    store_arg(gc)
+    gl = gsub.add_parser("list", help="List golden snapshots")
+    store_arg(gl)
+    gp = gsub.add_parser("compare", help="Compare a snapshot with a golden baseline")
+    gp.add_argument("name")
+    gp.add_argument("--snapshot", "-s", type=Path,
+                    help="Snapshot to compare (default: latest POST of --change)")
+    gp.add_argument("--change", help="Use the latest POST snapshot of this activity")
+    gp.add_argument("--output", "-o", type=Path, default=Path("."),
+                    help="Base directory of change activities (default: .)")
+    gp.add_argument("--exclude", "-e", nargs="*", default=[],
+                    help="Extra fields to ignore (fnmatch, e.g. '*.counters')")
+    gp.add_argument("--json", type=Path, help="Also write the comparison as JSON here")
+    store_arg(gp)
+    ge = gsub.add_parser("export", help="Export a golden snapshot to a zip file")
+    ge.add_argument("name")
+    ge.add_argument("--to", dest="dest", type=Path, default=Path("."),
+                    help="Zip file or directory (default: ./<name>.golden.zip)")
+    store_arg(ge)
+    gi = gsub.add_parser("import", help="Import a golden snapshot from a zip file")
+    gi.add_argument("archive", type=Path)
+    gi.add_argument("--name", help="Store it under this name")
+    gi.add_argument("--overwrite", action="store_true", help="Replace an existing golden")
+    store_arg(gi)
+    gd = gsub.add_parser("delete", help="Delete a golden snapshot")
+    gd.add_argument("name")
+    gd.add_argument("--yes", "-y", action="store_true", help="Do not ask for confirmation")
+    store_arg(gd)
+
     c = sub.add_parser("compare", help="Compare two snapshots offline",
                        description="Compare a PRE and a POST snapshot without connecting.")
     c.add_argument("--pre", type=Path, help="PRE snapshot directory")
@@ -223,6 +271,12 @@ def dispatch(args: argparse.Namespace) -> int:
         return _validate_cmd(args)
     if args.cmd == "report":
         return _report_cmd(args)
+    if args.cmd == "golden":
+        from .assurance.golden import GoldenError
+        try:
+            return _golden_cmd(args)
+        except GoldenError as exc:
+            raise TestbedError(str(exc)) from exc
     return _collect(args)
 
 
@@ -466,6 +520,61 @@ def _collect(args: argparse.Namespace) -> int:
         _write_report(path, pre_dir or (activity.latest("pre") if activity.snapshots("pre")
                                         else None), activity, report_formats)
     return int(code)
+
+
+def _golden_cmd(args: argparse.Namespace) -> int:
+    from .assurance.golden import GoldenStore
+
+    store = GoldenStore(args.store)
+    cmd = args.golden_cmd
+    if cmd == "list":
+        goldens = store.entries()
+        if not goldens:
+            print(f"no golden snapshots in {store.root}")
+            return int(ExitCode.OK)
+        from .cli import _table
+        _table(("Name", "Created", "Devices", "Source status", "Description"),
+               [(g.name, str(g.meta.get("created_at", "")), str(len(g.meta.get("devices", []))),
+                 str((g.meta.get("source") or {}).get("status", "")),
+                 str(g.meta.get("description", ""))) for g in goldens])
+        return int(ExitCode.OK)
+    if cmd == "create":
+        source = args.source or (_activity(args.output, args.change).latest("post")
+                                 if args.change else None)
+        if source is None:
+            raise TestbedError("give --from SNAPSHOT or --change")
+        golden = store.create(args.name, source, description=args.description,
+                              overwrite=args.overwrite, allow_partial=args.allow_partial)
+        print(f"Golden snapshot {golden.name!r} saved to {golden.path} "
+              f"({len(golden.meta.get('devices', []))} device(s))")
+        return int(ExitCode.OK)
+    if cmd == "compare":
+        golden = store.get(args.name)
+        activity = _activity(args.output, args.change) if args.change else None
+        post = args.snapshot or (activity.latest("post") if activity is not None else None)
+        if post is None:
+            raise TestbedError("give --snapshot SNAPSHOT or --change")
+        print(f"Golden: {golden.name} ({golden.meta.get('description') or 'no description'})")
+        return int(_run_compare(golden.snapshot_dir, post, activity, exclude=args.exclude,
+                                verify=True, json_path=args.json))
+    if cmd == "export":
+        print(f"Exported to {store.export(args.name, args.dest)}")
+        return int(ExitCode.OK)
+    if cmd == "import":
+        golden = store.import_(args.archive, name=args.name, overwrite=args.overwrite)
+        print(f"Imported golden snapshot {golden.name!r} into {golden.path}")
+        return int(ExitCode.OK)
+    # delete
+    golden = store.get(args.name)
+    if not args.yes:
+        if not sys.stdin.isatty():
+            raise TestbedError("refusing to delete without confirmation: add --yes")
+        if not _confirm(f"Delete golden snapshot {golden.name!r} ({golden.path})?"):
+            print("cancelled")
+            return int(ExitCode.OK)
+    store.delete(args.name)
+    print(f"Deleted golden snapshot {golden.name!r}")
+    return int(ExitCode.OK)
 
 
 def _report_cmd(args: argparse.Namespace) -> int:

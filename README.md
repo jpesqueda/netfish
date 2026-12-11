@@ -126,6 +126,10 @@ Reports for the change ticket or a CI pipeline (HTML, Excel, JUnit, JSON), with 
 masked: `netfish report --change CHG12345 -F html,xlsx,junit`. See
 [docs/reports.md](docs/reports.md).
 
+Keep known-good baselines and compare against them later:
+`netfish golden create core --change CHG12345`, then
+`netfish golden compare core --change CHG20001`. See [docs/golden.md](docs/golden.md).
+
 Inventories can be TXT (`address` or `name address [platform]` per line) or CSV
 (`hostname,ip,platform`), or a testbed YAML with `-t`. Everything for one change lands in
 `CHG12345/` (`Pre_Checks`, `Post_Checks`, `Diffs`, `Validations`, `Reports`, `Logs`). See
