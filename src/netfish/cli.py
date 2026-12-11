@@ -279,7 +279,7 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
         print(f"Reparsed snapshot saved to {path}  (status: {new.status.value})")
         return int(new.exit_code())
 
-    if args.cmd in ("pre", "post", "compare", "validate"):
+    if args.cmd in ("pre", "post", "compare", "validate", "report"):
         from . import cli_activity
 
         return cli_activity.dispatch(args)

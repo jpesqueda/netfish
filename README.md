@@ -122,9 +122,13 @@ Declared changes are EXPECTED, other differences CHANGE (or FAIL on critical pat
 missing data is PARTIAL, never PASS. Add `--wait-convergence` to collect again until the
 validation passes (each attempt is kept). See [docs/validation.md](docs/validation.md).
 
+Reports for the change ticket or a CI pipeline (HTML, Excel, JUnit, JSON), with secrets
+masked: `netfish report --change CHG12345 -F html,xlsx,junit`. See
+[docs/reports.md](docs/reports.md).
+
 Inventories can be TXT (`address` or `name address [platform]` per line) or CSV
 (`hostname,ip,platform`), or a testbed YAML with `-t`. Everything for one change lands in
-`CHG12345/` (`Pre_Checks`, `Post_Checks`, `Diffs`, `Validations`, `Logs`). See
+`CHG12345/` (`Pre_Checks`, `Post_Checks`, `Diffs`, `Validations`, `Reports`, `Logs`). See
 [examples/change](examples/change/README.md).
 
 Features incluidos: `interface` (iosxe/ios/eos), `platform` (iosxe/ios/eos) y `pool` (F5).

@@ -38,6 +38,12 @@ netfish post -t examples\lab\testbed_mock_after.yaml --change CHG12345 -f interf
 netfish validate --change CHG12345 -r examples\change\rules.yaml   # without expectations: FAIL
 ```
 
+Reports (HTML, Excel, JUnit, JSON; see [docs/reports.md](../../docs/reports.md)):
+
+```powershell
+netfish report --change CHG12345 -F html,xlsx,junit
+```
+
 Result:
 
 ```text
@@ -46,5 +52,6 @@ CHG12345/
 ├── Post_Checks/
 ├── Diffs/           compare_<UTC timestamp>.json / .txt
 ├── Validations/     validation_<UTC timestamp>.json / .txt
+├── Reports/         report_<UTC timestamp>.html / .xlsx / .junit.xml / .json
 └── Logs/            pre.log, post.log, comparison.log, validation.log (secrets redacted)
 ```

@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .exceptions import SnapshotError, SnapshotExistsError, TestbedError
+from .exceptions import NetfishError, SnapshotError, SnapshotExistsError, TestbedError
 from .status import ExitCode, worst_exit
 
 log = logging.getLogger("netfish.cli")
@@ -71,6 +71,9 @@ def add_parsers(sub: Any) -> None:
             p.add_argument("--pre", type=Path,
                            help="PRE snapshot to compare with (default: latest of the activity)")
             _validation_args(p)
+            p.add_argument("--report", metavar="FORMATS",
+                           help="Also write reports to <CHANGE>/Reports: comma-separated "
+                                "json, html, xlsx, junit")
             c = p.add_argument_group("convergence")
             c.add_argument("--wait-convergence", action="store_true",
                            help="Collect again until the validation passes (needs --rules "
@@ -93,6 +96,24 @@ def add_parsers(sub: Any) -> None:
     v.add_argument("--json", type=Path, help="Also write the results as JSON here")
     v.add_argument("--no-verify", action="store_true", help="Skip the integrity check")
     _validation_args(v, standalone=True)
+
+    r = sub.add_parser("report", help="Write HTML / Excel / JUnit / JSON reports of an activity",
+                       description="Build reports from saved snapshots (offline). The latest "
+                                   "validation of the same POST snapshot is included.")
+    r.add_argument("--change", help="Report on the latest PRE and POST of this change activity")
+    r.add_argument("--snapshot", "-s", type=Path, help="POST snapshot")
+    r.add_argument("--pre", type=Path, help="PRE snapshot")
+    r.add_argument("--validation", type=Path,
+                   help="Validation JSON to include (default: latest one of the activity "
+                        "that matches the POST snapshot)")
+    r.add_argument("--output", "-o", type=Path, default=Path("."),
+                   help="Base directory of change activities (default: .)")
+    r.add_argument("--format", "-F", default="html,json",
+                   help="Comma-separated: json, html, xlsx, junit (default: html,json)")
+    r.add_argument("--dest", type=Path,
+                   help="Output directory (default: <CHANGE>/Reports, or the current directory)")
+    r.add_argument("--title", help="Report title")
+    r.add_argument("--no-verify", action="store_true", help="Skip the integrity check")
 
     c = sub.add_parser("compare", help="Compare two snapshots offline",
                        description="Compare a PRE and a POST snapshot without connecting.")
@@ -200,6 +221,8 @@ def dispatch(args: argparse.Namespace) -> int:
         return _compare(args)
     if args.cmd == "validate":
         return _validate_cmd(args)
+    if args.cmd == "report":
+        return _report_cmd(args)
     return _collect(args)
 
 
@@ -252,7 +275,9 @@ def _run_validation(post_dir: Path, pre_dir: Path | None, rules: Any, expected: 
     _kv([("Change ID", post.change_id or "-"), ("PRE", pre_dir or "-"), ("POST", post_dir)])
     print()
     print(report)
-    data = json.dumps(report.to_dict(), indent=2, ensure_ascii=False, default=str)
+    data = json.dumps({**report.to_dict(), "post_snapshot_id": post.snapshot_id,
+                       "pre_snapshot_id": pre.snapshot_id if pre else None},
+                      indent=2, ensure_ascii=False, default=str)
     if isinstance(activity, Activity):
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
         out_dir = activity.root / "Validations"
@@ -359,6 +384,7 @@ def _collect(args: argparse.Namespace) -> int:
     validating = phase == "post" and bool(args.validate or args.rules or args.expected)
     if validating:
         rules, expected = _load_validation(args)
+    report_formats = _parse_formats(args.report) if phase == "post" and args.report else []
     converge = phase == "post" and args.wait_convergence
     if converge:
         if not validating:
@@ -435,7 +461,91 @@ def _collect(args: argparse.Namespace) -> int:
         code = worst_exit(code, _run_validation(path, pre_dir, rules, expected, activity,
                                                 strict=args.strict, verify=True,
                                                 json_path=None))
+    if report_formats:
+        print()
+        _write_report(path, pre_dir or (activity.latest("pre") if activity.snapshots("pre")
+                                        else None), activity, report_formats)
     return int(code)
+
+
+def _report_cmd(args: argparse.Namespace) -> int:
+    formats = _parse_formats(args.format)
+    activity = _activity(args.output, args.change) if args.change else None
+    if activity is not None:
+        post_dir = args.snapshot or activity.latest("post")
+        pre_dir = args.pre or (activity.latest("pre") if activity.snapshots("pre") else None)
+    elif args.snapshot:
+        post_dir, pre_dir = args.snapshot, args.pre
+    else:
+        raise TestbedError("give --snapshot (and optionally --pre), or --change")
+    return _write_report(post_dir, pre_dir, activity, formats, validation_path=args.validation,
+                         dest=args.dest, title=args.title, verify=not args.no_verify)
+
+
+def _parse_formats(value: str) -> list[str]:
+    from .reports import FORMATS
+
+    formats = [f.strip().lower() for f in value.split(",") if f.strip()]
+    bad = [f for f in formats if f not in FORMATS]
+    if not formats or bad:
+        raise TestbedError(f"invalid report format(s) {', '.join(bad) or repr(value)}; "
+                           f"available: {', '.join(FORMATS)}")
+    if "xlsx" in formats:
+        from .reports.excel import require_openpyxl
+        try:
+            require_openpyxl()
+        except NetfishError as exc:
+            raise TestbedError(str(exc)) from exc
+    return formats
+
+
+def _write_report(post_dir: Path, pre_dir: Path | None, activity: Any, formats: list[str], *,
+                  validation_path: Path | None = None, dest: Path | None = None,
+                  title: str | None = None, verify: bool = True) -> int:
+    from .reports import build_report, write_reports
+    from .snapshot import Snapshot
+
+    post = Snapshot.load(post_dir, verify=verify)
+    pre = Snapshot.load(pre_dir, verify=verify) if pre_dir else None
+    validation = _find_validation(validation_path, activity, post.snapshot_id)
+    report = build_report(post, pre=pre, validation=validation, post_path=post_dir,
+                          pre_path=pre_dir, title=title)
+    dest = dest or (activity.root / "Reports" if activity is not None else Path("."))
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    files = write_reports(report, dest, formats, stem=f"report_{stamp}")
+    print(f"Report status: {report['status']} (exit code {report['exit_code']})")
+    if validation is None:
+        print("note: no validation of this POST snapshot found; the report shows the "
+              "comparison only")
+    for f in files:
+        print(f"  {f}")
+    return int(report["exit_code"])
+
+
+def _find_validation(path: Path | None, activity: Any, post_id: str) -> dict[str, Any] | None:
+    """An explicit validation JSON, or the latest one of the activity for this POST."""
+    def read(p: Path) -> dict[str, Any]:
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise TestbedError(f"{p}: not a validation JSON: {exc}") from exc
+        if not isinstance(data, dict) or "status" not in data or "results" not in data:
+            raise TestbedError(f"{p}: not a validation JSON")
+        return data
+
+    if path is not None:
+        data = read(path)
+        if data.get("post_snapshot_id") not in (None, post_id):
+            raise TestbedError(f"{path} validated another POST snapshot "
+                               f"({data['post_snapshot_id']})")
+        return data
+    if activity is None:
+        return None
+    for p in sorted((activity.root / "Validations").glob("validation_*.json"), reverse=True):
+        data = read(p)
+        if data.get("post_snapshot_id") == post_id:
+            return data
+    return None
 
 
 #: replaced in tests
