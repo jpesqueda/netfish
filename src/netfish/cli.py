@@ -126,6 +126,10 @@ def _build() -> argparse.ArgumentParser:
 
     cli_activity.add_parsers(sub)
 
+    from . import cli_discovery
+
+    cli_discovery.add_parsers(sub)
+
     for noun, what in (("profiles", "activity profiles"), ("features", "learnable features"),
                        ("parsers", "parsers per platform")):
         np = sub.add_parser(noun, help=f"List {what}")
@@ -257,6 +261,10 @@ def _select(tbobj: Any, names: list[str]) -> list[Any]:
 def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
     if args.cmd in ("profiles", "features", "parsers"):
         return _list_things(args)
+    if args.cmd in ("discover", "inventory"):
+        from . import cli_discovery
+
+        return cli_discovery.dispatch(args)
 
     if args.cmd == "reparse":
         from .assurance.storage import timestamped

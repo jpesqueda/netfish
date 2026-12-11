@@ -1,0 +1,15 @@
+Feature Name          Instance  State
+--------------------  --------  --------
+bash-shell             1          disabled
+bgp                    1          enabled
+eigrp                  1          disabled
+hsrp_engine            1          enabled
+interface-vlan         1          enabled
+lacp                   1          enabled
+nve                    1          enabled
+ospf                   1          enabled
+ospf                   2          disabled
+pim                    1          disabled
+tacacs                 1          enabled
+vpc                    1          enabled
+vrrp                   1          disabled

@@ -1,0 +1,4 @@
+aaa new-model
+ntp server 192.0.2.123
+snmp-server community s3cr3tc0mm RO
+tacacs server ISE

@@ -1,0 +1,20 @@
+Cisco IOS XE Software, Version 17.12.05
+Cisco IOS Software [Dublin], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.12.5, RELEASE SOFTWARE (fc2)
+Technical Support: http://www.cisco.com/techsupport
+Copyright (c) 1986-2025 by Cisco Systems, Inc.
+
+ROM: IOS-XE ROMMON
+
+CORE-SW01 uptime is 4 weeks, 2 days, 1 hour, 0 minutes
+Uptime for this control processor is 4 weeks, 2 days, 1 hour, 3 minutes
+System returned to ROM by Reload Command
+System image file is "flash:packages.conf"
+Last reload reason: Reload Command
+
+cisco C9500-48Y4C (X86) processor with 1331365K/6147K bytes of memory.
+Processor board ID FDO2401A1EF
+48 TwentyFive Gigabit Ethernet interfaces
+4 Hundred Gigabit Ethernet interfaces
+16777216K bytes of physical memory.
+
+Configuration register is 0x102

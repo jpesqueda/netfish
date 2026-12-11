@@ -17,15 +17,21 @@ commands:
   - show spanning-tree summary
   - command: show vpc
     optional: true
+    requires: [vpc]
   - command: show vpc consistency-parameters global
     optional: true
+    requires: [vpc]
   - command: show fex
     optional: true
+    requires: [fex]
   - command: show nve peers
     optional: true
+    requires: [nve]
   - command: show nve vni
     optional: true
+    requires: [nve]
   - command: show bgp l2vpn evpn summary
     optional: true
+    requires: [evpn]
   - show cdp neighbors
   - show environment

@@ -51,6 +51,13 @@ class ProfileCommand(BaseModel):
     #: evidence only by default: raw text of most show commands carries counters,
     #: timers and timestamps that change on every run.
     compare: bool = False
+    #: 0.3.0 smart selection: run only when these capabilities are ENABLED.
+    #: DISABLED / NOT_CONFIGURED / UNSUPPORTED -> not applicable (skipped);
+    #: unknown -> run as optional.
+    requires: tuple[str, ...] = ()
+    #: run only on these hardware models / families (fnmatch, case-insensitive)
+    models: tuple[str, ...] = ()
+    families: tuple[str, ...] = ()
 
 
 class Profile(BaseModel):
@@ -60,6 +67,8 @@ class Profile(BaseModel):
     description: str = ""
     platforms: list[str] = Field(default_factory=list)
     features: list[str] = Field(default_factory=list)
+    #: 0.3.0: features whose failure because the device lacks them is a skip
+    optional_features: list[str] = Field(default_factory=list)
     commands: dict[str, list[ProfileCommand]] = Field(default_factory=dict)
     backup: bool = False
     validation: dict[str, Any] = Field(default_factory=dict)
@@ -96,6 +105,10 @@ class Profile(BaseModel):
             seen[item.command] = item  # the platform-specific entry wins
         return list(seen.values())
 
+    @property
+    def needs_capabilities(self) -> bool:
+        return any(c.requires for cmds in self.commands.values() for c in cmds)
+
     def all_commands(self) -> list[str]:
         return list(dict.fromkeys(c.command for cmds in self.commands.values() for c in cmds))
 
@@ -115,6 +128,12 @@ class Profile(BaseModel):
                      if p != "*" and p not in plats]
         problems += [f"command is not read-only: {c!r}" for c in self.all_commands()
                      if not is_read_only(c)]
+        problems += [f"unknown feature {f!r} in optional_features"
+                     for f in self.optional_features if f not in known]
+        from ..capabilities import CAPABILITIES
+        problems += [f"unknown capability {r!r} in 'requires' of {c.command!r}"
+                     for cmds in self.commands.values() for c in cmds for r in c.requires
+                     if r not in CAPABILITIES]
         if problems:
             raise ProfileError(f"profile {self.name!r}: " + "; ".join(problems))
         return self

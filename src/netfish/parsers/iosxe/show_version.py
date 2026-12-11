@@ -59,7 +59,7 @@ class ShowVersion(BaseParser):
     _RELOAD = re.compile(r"^Last reload reason:\s+(?P<reason>.+)$")
     _CHASSIS = re.compile(
         r"^cisco\s+(?P<chassis>\S+)\s+(?:\((?P<proc>[^)]+)\)\s+)?processor.*?with\s+"
-        r"(?P<mem>\d+K)/\d+K bytes of memory", re.IGNORECASE
+        r"(?P<mem>\d+K)(?:/\d+K)? bytes of memory", re.IGNORECASE
     )
     _SN = re.compile(r"^Processor board ID\s+(?P<sn>\S+)")
     _CONFREG = re.compile(r"^Configuration register is\s+(?P<reg>\S+)")

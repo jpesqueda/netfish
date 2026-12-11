@@ -29,6 +29,7 @@ commands:
     optional: true
   - command: show switch
     optional: true
+    requires: [stackwise]
   iosxe:
   - show version
   - show inventory
@@ -55,6 +56,7 @@ commands:
     optional: true
   - command: show switch
     optional: true
+    requires: [stackwise]
   - command: show platform
     optional: true
   nxos:
@@ -78,4 +80,5 @@ commands:
   - show ntp peer-status
   - command: show vpc
     optional: true
+    requires: [vpc]
   - show environment

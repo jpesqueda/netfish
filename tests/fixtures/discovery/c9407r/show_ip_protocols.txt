@@ -1,0 +1,11 @@
+*** IP Routing is NSF aware ***
+
+Routing Protocol is "application"
+  Sending updates every 0 seconds
+
+Routing Protocol is "ospf 1"
+  Outgoing update filter list for all interfaces is not set
+  Router ID 10.255.0.2
+
+Routing Protocol is "bgp 65010"
+  Outgoing update filter list for all interfaces is not set

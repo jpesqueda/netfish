@@ -1,0 +1,8 @@
+
+Sys::Version
+Main Package
+  Product     BIG-IP
+  Version     15.1.10
+  Build       0.0.16
+  Edition     Final
+  Date        Thu Jun 29 15:56:43 PDT 2023
