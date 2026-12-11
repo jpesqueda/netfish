@@ -121,8 +121,8 @@ def _collect(args: argparse.Namespace) -> tuple[Any, Path] | None:
         print("\n[dry-run] nothing was collected")
         return None
     started = time.monotonic()
-    base.mkdir(parents=True, exist_ok=True)
-    with activity_log(base / f"health_{stamp}.log"):
+    (base / "Logs").mkdir(parents=True, exist_ok=True)
+    with activity_log(base / "Logs" / f"health_{stamp}.log"):
         snap = take_snapshot(devices, features=features, commands=commands,
                              workers=args.workers, change_id=args.change, label="health",
                              retries=args.retries, profile=profile, backup=bool(args.backup),

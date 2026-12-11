@@ -172,7 +172,7 @@ def test_cli_health_offline_and_live(tmp_path: Path, healthy_r1: Path,
     assert code == ExitCode.FAILED
     out = capsys.readouterr().out
     assert "Overall health" in out and "R1" in out
-    snaps = list((tmp_path / "out" / "Health").glob("Health_*"))
+    snaps = [p for p in (tmp_path / "out" / "Health").glob("Health_*") if p.is_dir()]
     assert len(snaps) == 1
     data = json.loads((snaps[0] / "health.json").read_text("utf-8"))
     assert data["status"] == "FAIL" and data["devices"][0]["critical_failed"] == [
