@@ -5,8 +5,15 @@
     netfish list                                   # parsers y features disponibles
     netfish parse --os iosxe -c "show version" -f salida.txt [--genie]
     netfish exec   -t testbed.yaml -d R1 -c "show clock"
-    netfish learn  -t testbed.yaml -f interface platform -o snap_antes [-d R1 R2]
-    netfish diff   snap_antes snap_despues [--json cambios.json]
+    netfish learn  -t testbed.yaml -f interface platform -o snap_antes [-d R1 R2] [-w 20]
+                   [--overwrite | --timestamp] [--change CHG12345]
+    netfish diff   snap_antes snap_despues [--json cambios.json] [--no-verify]
+    netfish --version
+
+Exit codes of learn/diff (see docs/exit-codes.md):
+  0 all required checks passed      3 connection or collection failure
+  1 unexpected changes              4 incomplete snapshot or insufficient data
+  2 invalid arguments/config        5 internal error
     netfish run    pruebas.py -t testbed.yaml --html reporte.html --junit reporte.xml
 """
 
@@ -20,7 +27,13 @@ from pathlib import Path
 from typing import Any
 
 from .engine import get_engine
-from .exceptions import NetfishError
+from .exceptions import (
+    NetfishError,
+    SnapshotError,
+    SnapshotExistsError,
+    SnapshotIntegrityError,
+)
+from .status import ExitCode
 
 
 def _kv(items: list[str]) -> dict[str, Any]:
@@ -36,10 +49,27 @@ def _kv(items: list[str]) -> dict[str, Any]:
     return out
 
 
+def _version() -> str:
+    from . import __version__
+
+    return __version__
+
+
+def _positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"must be a positive integer, not {value!r}")
+    return number
+
+
 def _build() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="netfish", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-v", "--verbose", action="count", default=0)
+    ap.add_argument("-V", "--version", action="version", version=f"netfish {_version()}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("list", help="Lista parsers y features disponibles")
@@ -67,12 +97,22 @@ def _build() -> argparse.ArgumentParser:
     lr.add_argument("--commands", "-c", nargs="*", default=[], help="Comandos crudos a guardar")
     lr.add_argument("--devices", "-d", nargs="*", default=[])
     lr.add_argument("--output", "-o", required=True, type=Path)
+    lr.add_argument("--workers", "-w", type=_positive_int, default=20,
+                    help="Parallel devices (default: 20)")
+    lr.add_argument("--change", help="Change/activity ID stored in the snapshot metadata")
+    ow = lr.add_mutually_exclusive_group()
+    ow.add_argument("--overwrite", action="store_true",
+                    help="Replace an existing snapshot in --output")
+    ow.add_argument("--timestamp", action="store_true",
+                    help="Append _YYYYmmdd-HHMMSS (UTC) to --output instead of overwriting")
 
     d = sub.add_parser("diff", help="Compara dos snapshots")
     d.add_argument("before", type=Path)
     d.add_argument("after", type=Path)
     d.add_argument("--exclude", "-e", nargs="*", default=[])
     d.add_argument("--json", type=Path, help="Guarda el diff en JSON")
+    d.add_argument("--no-verify", action="store_true",
+                   help="Skip the SHA-256 integrity check of the snapshots (not recommended)")
 
     r = sub.add_parser("run", help="Ejecuta scripts de prueba y genera reportes")
     r.add_argument("scripts", nargs="+", type=Path)
@@ -96,9 +136,48 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=level, handlers=[handler])
     try:
         return _dispatch(args)
+    except SnapshotExistsError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return int(ExitCode.INVALID_INPUT)
+    except (SnapshotIntegrityError, SnapshotError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return int(ExitCode.INCOMPLETE)
     except NetfishError as exc:
         print(f"error: {exc}", file=sys.stderr)
-        return 2
+        return int(ExitCode.INVALID_INPUT)
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return 130
+    except Exception as exc:  # never hide a crash behind a success code
+        logging.getLogger("netfish").debug("internal error", exc_info=True)
+        print(f"internal error: {type(exc).__name__}: {exc} (run with -vv for details)",
+              file=sys.stderr)
+        return int(ExitCode.INTERNAL_ERROR)
+
+
+def _confirm(question: str) -> bool:
+    """Ask a yes/no question only when a person is at the terminal."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    try:
+        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def _print_capture(snap: Any) -> None:
+    rows = [("Device", "OS", "Items", "Status")]
+    for name, rec in sorted(snap.records().items()):
+        ok, total = rec.counts()
+        rows.append((name, rec.os or "-", f"{ok}/{total}", rec.status.value))
+    widths = [max(len(r[i]) for r in rows) for i in range(4)]
+    for i, row in enumerate(rows):
+        print("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
+        if i == 0:
+            print("  ".join("-" * w for w in widths))
+    for dev, errs in sorted(snap.errors.items()):
+        for what, err in errs.items():
+            print(f"  {dev}/{what}: {err}", file=sys.stderr)
 
 
 def _select(tbobj: Any, names: list[str]) -> list[Any]:
@@ -127,12 +206,13 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
     if args.cmd == "diff":
         from .snapshot import compare
 
-        report = compare(args.before, args.after, exclude=args.exclude)
+        report = compare(args.before, args.after, exclude=args.exclude,
+                         verify=not args.no_verify)
         print(report)
         if args.json:
             args.json.write_text(json.dumps(report.to_dict(), indent=2, ensure_ascii=False),
                                  encoding="utf-8")
-        return 1 if report else 0
+        return int(report.exit_code)
 
     from .testbed import load
 
@@ -155,19 +235,36 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
         return rc
 
     if args.cmd == "learn":
+        from .assurance.storage import check_target, timestamped
         from .snapshot import take_snapshot
 
         assert tbobj is not None
+        output: Path = timestamped(args.output) if args.timestamp else args.output
+        overwrite = args.overwrite
+        try:  # fail before connecting to anything, not after a long capture
+            check_target(output, overwrite=overwrite)
+        except SnapshotExistsError:
+            if not _confirm(f"{output} already contains a snapshot. Overwrite it?"):
+                raise
+            overwrite = True
+        except SnapshotError as exc:  # unusable --output: a usage error, not a capture one
+            print(f"error: {exc}", file=sys.stderr)
+            return int(ExitCode.INVALID_INPUT)
         devices = _select(tbobj, args.devices)
-        snap = take_snapshot(devices, features=args.features, commands=args.commands)
+        snap = take_snapshot(devices, features=args.features, commands=args.commands,
+                             workers=args.workers, change_id=args.change)
         for dev in devices:
-            dev.disconnect()
-        path = snap.save(args.output)
-        print(f"Snapshot guardado en {path}")
-        for dev, errs in snap.errors.items():
-            for what, err in errs.items():
-                print(f"  aviso {dev}/{what}: {err}", file=sys.stderr)
-        return 0
+            try:
+                dev.disconnect()
+            except Exception as exc:  # pragma: no cover - cleanup must not hide results
+                logging.getLogger("netfish").warning("%s: disconnect failed: %s", dev.name, exc)
+        path = snap.save(output, overwrite=overwrite)
+        _print_capture(snap)
+        print(f"Snapshot saved to {path}  (status: {snap.status.value})")
+        code = snap.exit_code()
+        if code is not ExitCode.OK:
+            print(f"warning: snapshot is not complete (exit code {int(code)})", file=sys.stderr)
+        return int(code)
 
     if args.cmd == "run":
         from .runner import Runner, print_report, write_html, write_json, write_junit

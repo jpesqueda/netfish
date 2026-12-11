@@ -76,18 +76,27 @@ El backend **mock** responde con salidas grabadas en `.txt` y sirve para tests y
 ## learn + diff (antes/después de un cambio)
 
 ```powershell
-netfish learn -t testbed.yaml -f interface platform -c "show running-config" -o snap_antes
+netfish learn -t testbed.yaml -f interface platform -c "show running-config" -o snap_antes --change CHG12345
 # ... ventana de cambio ...
-netfish learn -t testbed.yaml -f interface platform -c "show running-config" -o snap_despues
-netfish diff snap_antes snap_despues --json cambios.json     # código de salida 1 si hay cambios
+netfish learn -t testbed.yaml -f interface platform -c "show running-config" -o snap_despues --change CHG12345
+netfish diff snap_antes snap_despues --json cambios.json
 ```
 
 ```
-=== R1 / interface: 2 cambio(s)
+=== R1 / interface: 2 change(s)
   ~ Loopback0.enabled: True -> False
   ~ Loopback0.oper_status: 'up' -> 'down'
-=== R1 / platform: sin cambios          (uptime se excluye por defecto)
+=== R1 / platform: no changes           (uptime is excluded by default)
+
+Overall status: CHANGE (2 compared, 0 issue(s))
 ```
+
+A capture failure is never reported as "no changes": devices that did not connect,
+commands or parsers that failed, and items missing on one side are listed as issues and
+the result is `PARTIAL` or `ERROR`, never `PASS`. Snapshots carry SHA-256 checksums that
+`diff` verifies, and an existing snapshot is not overwritten without `--overwrite`
+(or use `--timestamp`). Exit codes: 0 pass, 1 changes, 2 invalid input, 3 collection
+failure, 4 incomplete data, 5 internal error. See [docs/exit-codes.md](docs/exit-codes.md).
 
 Features incluidos: `interface` (iosxe/ios/eos), `platform` (iosxe/ios/eos) y `pool` (F5).
 Para añadir uno, crea una subclase de `netfish.ops.Feature` y regístrala con

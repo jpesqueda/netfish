@@ -10,8 +10,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from ..exceptions import DeviceConnectionError, NotConnectedError
-from .base import OS_TO_SCRAPLI, Backend, register_backend
+from ..exceptions import CommandError, DeviceConnectionError, NotConnectedError
+from .base import OS_TO_SCRAPLI, Backend, command_error, connect_error, register_backend
 
 
 @register_backend("scrapli")
@@ -61,7 +61,7 @@ class ScrapliBackend(Backend):
             raise
         except Exception as exc:
             self._conn = None
-            raise DeviceConnectionError(f"Scrapli no pudo conectar a {self.host}: {exc}") from exc
+            raise connect_error(exc, f"Scrapli no pudo conectar a {self.host}: {exc}") from exc
 
     def disconnect(self) -> None:
         if self._conn is not None:
@@ -80,7 +80,15 @@ class ScrapliBackend(Backend):
         return self._conn
 
     def send_command(self, command: str, **kwargs: Any) -> str:
-        return str(self._require().send_command(command, **kwargs).result)
+        conn = self._require()
+        try:
+            response = conn.send_command(command, **kwargs)
+        except Exception as exc:
+            raise command_error(exc, command) from exc
+        if getattr(response, "failed", False) is True:
+            # Scrapli flags outputs such as "% Invalid input" as failed.
+            raise CommandError(command, str(response.result))
+        return str(response.result)
 
     def send_config(self, lines: Sequence[str], **kwargs: Any) -> str:
         return str(self._require().send_configs(list(lines), **kwargs).result)

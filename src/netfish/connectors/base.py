@@ -11,6 +11,14 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from ..exceptions import (
+    AuthenticationError,
+    CommandError,
+    CommandTimeoutError,
+    ConnectionTimeoutError,
+    DeviceConnectionError,
+)
+
 #: OS de netfish -> device_type de Netmiko
 OS_TO_NETMIKO: dict[str, str] = {
     "ios": "cisco_ios",
@@ -93,3 +101,26 @@ def get_backend(name: str) -> Callable[..., Backend]:
         raise ValueError(
             f"Backend desconocido {name!r}. Disponibles: {', '.join(sorted(_REGISTRY))}"
         ) from exc
+
+
+def connect_error(exc: BaseException, message: str) -> DeviceConnectionError:
+    """Wrap a third-party connection exception in the matching netfish exception.
+
+    Netmiko/Scrapli are optional, so their classes are matched by name:
+    ``*Authentication*`` -> :class:`AuthenticationError`, ``*Timeout*`` ->
+    :class:`ConnectionTimeoutError`, anything else -> :class:`DeviceConnectionError`.
+    """
+    name = type(exc).__name__.lower()
+    if "authentication" in name:
+        return AuthenticationError(message)
+    if "timeout" in name or isinstance(exc, TimeoutError):
+        return ConnectionTimeoutError(message)
+    return DeviceConnectionError(message)
+
+
+def command_error(exc: BaseException, command: str) -> CommandError:
+    """Wrap a third-party exception raised while running ``command``."""
+    name = type(exc).__name__.lower()
+    if "timeout" in name or isinstance(exc, TimeoutError):
+        return CommandTimeoutError(command, message=f"Command {command!r} timed out: {exc}")
+    return CommandError(command, message=f"Command {command!r} failed: {exc}")

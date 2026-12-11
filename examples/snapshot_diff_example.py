@@ -15,8 +15,10 @@ antes = take_snapshot(load_testbed(here / "testbed_mock.yaml"),
 despues = take_snapshot(load_testbed(here / "testbed_mock_after.yaml"),
                         features=["interface", "platform"], commands=["show clock"])
 
-antes.save("snap_antes")
-despues.save("snap_despues")
+antes.save("snap_antes", overwrite=True)
+despues.save("snap_despues", overwrite=True)
 
 reporte = compare(antes, despues)        # 'uptime' se excluye por defecto en platform
 print(reporte)
+# SW1 has no recorded "show clock": it is reported as an issue, so the status is PARTIAL
+print("status:", reporte.status, "exit code:", int(reporte.exit_code))
