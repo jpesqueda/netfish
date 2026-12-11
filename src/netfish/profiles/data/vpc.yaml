@@ -1,0 +1,14 @@
+# Netfish activity profile: vpc. Read-only commands only.
+name: vpc
+description: vPC change
+platforms:
+- nxos
+commands:
+  nxos:
+  - show vpc
+  - show vpc brief
+  - show vpc peer-keepalive
+  - show vpc consistency-parameters global
+  - show port-channel summary
+  - show vlan brief
+  - show spanning-tree summary

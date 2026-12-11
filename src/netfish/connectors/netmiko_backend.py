@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from ..exceptions import DeviceConnectionError, NotConnectedError
-from .base import OS_TO_NETMIKO, Backend, register_backend
+from .base import OS_TO_NETMIKO, Backend, command_error, connect_error, register_backend
 
 #: Claves de netfish que no entiende ConnectHandler (``timeout`` sí es de Netmiko).
 _NETFISH_KEYS = {"console", "learn_hostname", "hostname", "login_timeout", "reload_timeout",
@@ -16,6 +16,8 @@ _NETFISH_KEYS = {"console", "learn_hostname", "hostname", "login_timeout", "relo
 
 @register_backend("netmiko")
 class NetmikoBackend(Backend):
+    timeout_kwarg = "read_timeout"
+
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._conn: Any = None
@@ -54,7 +56,7 @@ class NetmikoBackend(Backend):
             if self.credentials.get("enable_password"):
                 self._conn.enable()
         except Exception as exc:
-            raise DeviceConnectionError(f"Netmiko no pudo conectar a {self.host}: {exc}") from exc
+            raise connect_error(exc, f"Netmiko no pudo conectar a {self.host}: {exc}") from exc
 
     def disconnect(self) -> None:
         if self._conn is not None:
@@ -95,7 +97,11 @@ class NetmikoBackend(Backend):
         return self._conn
 
     def send_command(self, command: str, **kwargs: Any) -> str:
-        return str(self._require().send_command(command, **kwargs))
+        conn = self._require()
+        try:
+            return str(conn.send_command(command, **kwargs))
+        except Exception as exc:
+            raise command_error(exc, command) from exc
 
     def send_config(self, lines: Sequence[str], **kwargs: Any) -> str:
         conn = self._require()

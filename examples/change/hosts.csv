@@ -1,0 +1,5 @@
+hostname,ip,platform
+CORE-SW01,192.0.2.10,iosxe
+CORE-SW02,192.0.2.11,iosxe
+DC-NX01,192.0.2.12,nxos
+DC-NX02,192.0.2.13,nxos

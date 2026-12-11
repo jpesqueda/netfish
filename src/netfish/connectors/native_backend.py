@@ -54,6 +54,8 @@ def session_kwargs(settings: dict[str, Any]) -> dict[str, Any]:
 
 @register_backend("native")
 class NativeBackend(Backend):
+    timeout_kwarg = "timeout"
+
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.session: Any = None

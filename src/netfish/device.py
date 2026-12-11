@@ -56,6 +56,8 @@ class Device:
         self.backend: Backend | None = None
         self.via: str | None = None
         self.engine: ParserEngine | None = None  # None -> motor global
+        #: default keyword arguments for every ``execute()`` (e.g. a command timeout)
+        self.command_kwargs: dict[str, Any] = {}
 
     def __repr__(self) -> str:
         state = "connected" if self.connected else "disconnected"
@@ -264,6 +266,7 @@ class Device:
         ``error_patterns``.
         """
         backend = self._require()
+        kwargs = {**self.command_kwargs, **kwargs}
         if reply is not None:
             sess = self.session
 

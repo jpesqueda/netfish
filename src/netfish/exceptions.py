@@ -74,11 +74,47 @@ class StateTransitionError(DeviceConnectionError):
     """No se pudo llevar la sesión al estado pedido (enable, config, ...)."""
 
 
-class CommandError(NetfishError):
-    """El equipo respondió con un error al comando (``% Invalid input`` ...)."""
+# --------------------------------------------------------------------------- #
+# 0.2.0: finer-grained collection errors (all keep DeviceConnectionError as
+# base, so existing ``except DeviceConnectionError`` handlers still catch them).
+# --------------------------------------------------------------------------- #
+class AuthenticationError(DeviceConnectionError):
+    """The device rejected the credentials. Never retried automatically."""
 
-    def __init__(self, command: str, output: str, pattern: str = "") -> None:
+
+class ConnectionTimeoutError(DeviceConnectionError, TimeoutError):
+    """The device did not answer within the connection timeout."""
+
+
+class CommandError(DeviceConnectionError):
+    """A command could not be executed, or the device answered with an error."""
+
+    def __init__(self, command: str, output: str = "", pattern: str = "",
+                 message: str | None = None) -> None:
         self.command = command
         self.output = output
         self.pattern = pattern
-        super().__init__(f"El comando {command!r} devolvió un error:\n{output.strip()}")
+        text = message or f"Command {command!r} failed"
+        if output.strip():
+            text += f":\n{output.strip()}"
+        super().__init__(text)
+
+
+class CommandTimeoutError(CommandError, TimeoutError):
+    """A command did not complete within the command timeout."""
+
+
+class SnapshotError(NetfishError):
+    """A snapshot could not be written or read."""
+
+
+class SnapshotExistsError(SnapshotError, FileExistsError):
+    """The target directory already holds a snapshot and overwrite was not allowed."""
+
+
+class SnapshotIntegrityError(SnapshotError):
+    """The snapshot manifest is missing, corrupt, or its checksums do not match."""
+
+
+class MissingOutputError(NetfishError, LookupError):
+    """No raw output is available for a command (offline learn/reparse)."""

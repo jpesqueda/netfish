@@ -5,8 +5,21 @@
     netfish list                                   # parsers y features disponibles
     netfish parse --os iosxe -c "show version" -f salida.txt [--genie]
     netfish exec   -t testbed.yaml -d R1 -c "show clock"
-    netfish learn  -t testbed.yaml -f interface platform -o snap_antes [-d R1 R2]
-    netfish diff   snap_antes snap_despues [--json cambios.json]
+    netfish learn  -t testbed.yaml -f interface platform -o snap_antes [-d R1 R2] [-w 20]
+                   [--overwrite | --timestamp] [--change CHG12345]
+    netfish diff   snap_antes snap_despues [--json cambios.json] [--no-verify]
+    netfish pre    -hf hosts.txt -u admin --platform iosxe --change CHG12345
+    netfish post   -hf hosts.txt -u admin --platform iosxe --change CHG12345 --compare
+    netfish compare --pre CHG12345/Pre_Checks --post CHG12345/Post_Checks
+    netfish pre    -hf hosts.csv -u admin --change CHG12345 --profile upgrade -b
+    netfish reparse --snapshot CHG12345/Pre_Checks
+    netfish profiles list | features list | parsers list
+    netfish --version
+
+Exit codes of learn/diff (see docs/exit-codes.md):
+  0 all required checks passed      3 connection or collection failure
+  1 unexpected changes              4 incomplete snapshot or insufficient data
+  2 invalid arguments/config        5 internal error
     netfish run    pruebas.py -t testbed.yaml --html reporte.html --junit reporte.xml
 """
 
@@ -16,11 +29,18 @@ import argparse
 import json
 import logging
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from .engine import get_engine
-from .exceptions import NetfishError
+from .exceptions import (
+    NetfishError,
+    SnapshotError,
+    SnapshotExistsError,
+    SnapshotIntegrityError,
+)
+from .status import ExitCode
 
 
 def _kv(items: list[str]) -> dict[str, Any]:
@@ -36,10 +56,27 @@ def _kv(items: list[str]) -> dict[str, Any]:
     return out
 
 
+def _version() -> str:
+    from . import __version__
+
+    return __version__
+
+
+def _positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"must be a positive integer, not {value!r}")
+    return number
+
+
 def _build() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="netfish", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-v", "--verbose", action="count", default=0)
+    ap.add_argument("-V", "--version", action="version", version=f"netfish {_version()}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("list", help="Lista parsers y features disponibles")
@@ -67,12 +104,42 @@ def _build() -> argparse.ArgumentParser:
     lr.add_argument("--commands", "-c", nargs="*", default=[], help="Comandos crudos a guardar")
     lr.add_argument("--devices", "-d", nargs="*", default=[])
     lr.add_argument("--output", "-o", required=True, type=Path)
+    lr.add_argument("--workers", "-w", type=_positive_int, default=20,
+                    help="Parallel devices (default: 20)")
+    lr.add_argument("--change", help="Change/activity ID stored in the snapshot metadata")
+    ow = lr.add_mutually_exclusive_group()
+    ow.add_argument("--overwrite", action="store_true",
+                    help="Replace an existing snapshot in --output")
+    ow.add_argument("--timestamp", action="store_true",
+                    help="Append _YYYYmmdd-HHMMSS (UTC) to --output instead of overwriting")
 
     d = sub.add_parser("diff", help="Compara dos snapshots")
     d.add_argument("before", type=Path)
     d.add_argument("after", type=Path)
     d.add_argument("--exclude", "-e", nargs="*", default=[])
     d.add_argument("--json", type=Path, help="Guarda el diff en JSON")
+    d.add_argument("--no-verify", action="store_true",
+                   help="Skip the SHA-256 integrity check of the snapshots (not recommended)")
+
+    from . import cli_activity
+
+    cli_activity.add_parsers(sub)
+
+    for noun, what in (("profiles", "activity profiles"), ("features", "learnable features"),
+                       ("parsers", "parsers per platform")):
+        np = sub.add_parser(noun, help=f"List {what}")
+        nsub = np.add_subparsers(dest="action", required=True)
+        nsub.add_parser("list", help=f"List {what}")
+        if noun == "profiles":
+            show = nsub.add_parser("show", help="Show a profile as YAML")
+            show.add_argument("name")
+
+    rp = sub.add_parser("reparse", help="Re-run the parsers on a saved snapshot (offline)")
+    rp.add_argument("--snapshot", "-s", required=True, type=Path, help="Snapshot directory")
+    rp.add_argument("--output", "-o", type=Path,
+                    help="New snapshot directory (default: <snapshot>_reparsed_<timestamp>)")
+    rp.add_argument("--overwrite", action="store_true", help="Replace --output if it exists")
+    rp.add_argument("--no-verify", action="store_true", help="Skip the integrity check")
 
     r = sub.add_parser("run", help="Ejecuta scripts de prueba y genera reportes")
     r.add_argument("scripts", nargs="+", type=Path)
@@ -96,9 +163,90 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=level, handlers=[handler])
     try:
         return _dispatch(args)
+    except SnapshotExistsError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return int(ExitCode.INVALID_INPUT)
+    except (SnapshotIntegrityError, SnapshotError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return int(ExitCode.INCOMPLETE)
     except NetfishError as exc:
         print(f"error: {exc}", file=sys.stderr)
-        return 2
+        return int(ExitCode.INVALID_INPUT)
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return 130
+    except Exception as exc:  # never hide a crash behind a success code
+        logging.getLogger("netfish").debug("internal error", exc_info=True)
+        print(f"internal error: {type(exc).__name__}: {exc} (run with -vv for details)",
+              file=sys.stderr)
+        return int(ExitCode.INTERNAL_ERROR)
+
+
+def _list_things(args: argparse.Namespace) -> int:
+    if args.cmd == "profiles":
+        from .profiles import list_profiles, load_profile
+
+        if args.action == "show":
+            import yaml
+
+            prof = load_profile(args.name)
+            print(yaml.safe_dump(prof.model_dump(exclude_defaults=False), sort_keys=False))
+            return 0
+        rows: list[tuple[str, ...]] = [
+            (p.name, ",".join(p.platforms) or "any", ",".join(p.features) or "-",
+             str(len(p.all_commands())), "yes" if p.backup else "no", p.description)
+            for p in list_profiles()]
+        _table(("Profile", "Platforms", "Features", "Commands", "Backup", "Description"), rows)
+        return 0
+    if args.cmd == "features":
+        from .ops import get_feature, list_features
+
+        frows: list[tuple[str, ...]] = [(f, ", ".join(sorted(get_feature(f).commands)),
+                 "; ".join(sorted({c for cmds in get_feature(f).commands.values()
+                                   for c in cmds})))
+                for f in list_features()]
+        _table(("Feature", "Platforms", "Commands"), frows)
+        return 0
+    parsers = get_engine().list_parsers()
+    prows: list[tuple[str, ...]] = [
+        (os_name, cmd) for os_name, cmds in sorted(parsers.items()) for cmd in cmds]
+    _table(("Platform", "Command"), prows)
+    return 0
+
+
+def _table(header: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> None:
+    widths = [max(len(str(r[i])) for r in [header, *rows]) for i in range(len(header))]
+    for i, row in enumerate([header, *rows]):
+        print("  ".join(str(c).ljust(w) for c, w in zip(row, widths, strict=True)).rstrip())
+        if i == 0:
+            print("  ".join("-" * w for w in widths))
+
+
+def _confirm(question: str) -> bool:
+    """Ask a yes/no question only when a person is at the terminal."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    try:
+        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def _print_capture(snap: Any, max_errors: int | None = None) -> None:
+    rows = []
+    for name, rec in sorted(snap.records().items()):
+        ok, total = rec.counts()
+        backup = "-" if rec.backup is None else ("yes" if rec.backup.ok else "FAILED")
+        rows.append((name, rec.os or "-", f"{ok}/{total}", backup, str(len(rec.skipped)),
+                     rec.status.value))
+    _table(("Device", "OS", "Items", "Backup", "Skipped", "Status"), rows)
+    problems = [f"  {dev}/{what}: {err}" for dev, errs in sorted(snap.errors.items())
+                for what, err in errs.items()]
+    shown = problems if max_errors is None else problems[:max_errors]
+    for line in shown:
+        print(line, file=sys.stderr)
+    if len(shown) < len(problems):
+        print(f"  ... {len(problems) - len(shown)} more (see the log file)", file=sys.stderr)
 
 
 def _select(tbobj: Any, names: list[str]) -> list[Any]:
@@ -106,6 +254,36 @@ def _select(tbobj: Any, names: list[str]) -> list[Any]:
 
 
 def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
+    if args.cmd in ("profiles", "features", "parsers"):
+        return _list_things(args)
+
+    if args.cmd == "reparse":
+        from .assurance.storage import timestamped
+        from .snapshot import reparse
+
+        new = reparse(args.snapshot, verify=not args.no_verify)
+        target = args.output or timestamped(args.snapshot.with_name(
+            args.snapshot.name + "_reparsed"))
+        if target.resolve() == args.snapshot.resolve():
+            print("error: --output must differ from --snapshot (reparse never modifies the "
+                  "original)", file=sys.stderr)
+            return int(ExitCode.INVALID_INPUT)
+        try:
+            path = new.save(target, overwrite=args.overwrite)
+        except SnapshotExistsError:
+            raise
+        except SnapshotError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return int(ExitCode.INVALID_INPUT)
+        _print_capture(new)
+        print(f"Reparsed snapshot saved to {path}  (status: {new.status.value})")
+        return int(new.exit_code())
+
+    if args.cmd in ("pre", "post", "compare", "validate", "report", "golden"):
+        from . import cli_activity
+
+        return cli_activity.dispatch(args)
+
     if args.cmd == "list":
         from .ops import list_features
 
@@ -127,12 +305,13 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
     if args.cmd == "diff":
         from .snapshot import compare
 
-        report = compare(args.before, args.after, exclude=args.exclude)
+        report = compare(args.before, args.after, exclude=args.exclude,
+                         verify=not args.no_verify)
         print(report)
         if args.json:
             args.json.write_text(json.dumps(report.to_dict(), indent=2, ensure_ascii=False),
                                  encoding="utf-8")
-        return 1 if report else 0
+        return int(report.exit_code)
 
     from .testbed import load
 
@@ -155,19 +334,36 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
         return rc
 
     if args.cmd == "learn":
+        from .assurance.storage import check_target, timestamped
         from .snapshot import take_snapshot
 
         assert tbobj is not None
+        output: Path = timestamped(args.output) if args.timestamp else args.output
+        overwrite = args.overwrite
+        try:  # fail before connecting to anything, not after a long capture
+            check_target(output, overwrite=overwrite)
+        except SnapshotExistsError:
+            if not _confirm(f"{output} already contains a snapshot. Overwrite it?"):
+                raise
+            overwrite = True
+        except SnapshotError as exc:  # unusable --output: a usage error, not a capture one
+            print(f"error: {exc}", file=sys.stderr)
+            return int(ExitCode.INVALID_INPUT)
         devices = _select(tbobj, args.devices)
-        snap = take_snapshot(devices, features=args.features, commands=args.commands)
+        snap = take_snapshot(devices, features=args.features, commands=args.commands,
+                             workers=args.workers, change_id=args.change)
         for dev in devices:
-            dev.disconnect()
-        path = snap.save(args.output)
-        print(f"Snapshot guardado en {path}")
-        for dev, errs in snap.errors.items():
-            for what, err in errs.items():
-                print(f"  aviso {dev}/{what}: {err}", file=sys.stderr)
-        return 0
+            try:
+                dev.disconnect()
+            except Exception as exc:  # pragma: no cover - cleanup must not hide results
+                logging.getLogger("netfish").warning("%s: disconnect failed: %s", dev.name, exc)
+        path = snap.save(output, overwrite=overwrite)
+        _print_capture(snap)
+        print(f"Snapshot saved to {path}  (status: {snap.status.value})")
+        code = snap.exit_code()
+        if code is not ExitCode.OK:
+            print(f"warning: snapshot is not complete (exit code {int(code)})", file=sys.stderr)
+        return int(code)
 
     if args.cmd == "run":
         from .runner import Runner, print_report, write_html, write_json, write_junit

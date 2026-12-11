@@ -1,0 +1,102 @@
+# Netfish activity profile: full. Read-only commands only.
+name: full
+description: Complete network state snapshot
+features:
+- interface
+- platform
+backup: true
+commands:
+  ios:
+  - show version
+  - show inventory
+  - show ip interface brief
+  - show interfaces
+  - show ip route summary
+  - show ip route
+  - show ip arp
+  - show cdp neighbors detail
+  - command: show lldp neighbors detail
+    optional: true
+  - command: show vlan brief
+    optional: true
+  - command: show spanning-tree summary
+    optional: true
+  - command: show etherchannel summary
+    optional: true
+  - show ntp associations
+  - show logging
+  - command: show ip ospf neighbor
+    optional: true
+  - command: show ip bgp summary
+    optional: true
+  - command: show standby brief
+    optional: true
+  - command: show environment all
+    optional: true
+  iosxe:
+  - show version
+  - show inventory
+  - show ip interface brief
+  - show interfaces
+  - show ip route summary
+  - show ip route
+  - show ip arp
+  - show cdp neighbors detail
+  - command: show lldp neighbors detail
+    optional: true
+  - command: show vlan brief
+    optional: true
+  - command: show spanning-tree summary
+    optional: true
+  - command: show etherchannel summary
+    optional: true
+  - show ntp associations
+  - show logging
+  - command: show ip ospf neighbor
+    optional: true
+  - command: show ip bgp summary
+    optional: true
+  - command: show standby brief
+    optional: true
+  - command: show environment all
+    optional: true
+  - show processes cpu sorted
+  nxos:
+  - show version
+  - show inventory
+  - show ip interface brief vrf all
+  - show interface
+  - show ip route summary vrf all
+  - show ip route vrf all
+  - show ip arp vrf all
+  - show cdp neighbors detail
+  - command: show lldp neighbors detail
+    optional: true
+  - show vlan brief
+  - show spanning-tree summary
+  - command: show port-channel summary
+    optional: true
+  - show ntp peer-status
+  - show logging logfile
+  - command: show ip ospf neighbors vrf all
+    optional: true
+  - command: show bgp all summary vrf all
+    optional: true
+  - command: show hsrp brief
+    optional: true
+  - command: show vpc
+    optional: true
+  - show environment
+  - show module
+  eos:
+  - show version
+  - show inventory
+  - show ip interface brief
+  - show interfaces status
+  - show ip route
+  - show ip arp
+  - show lldp neighbors
+  - show vlan
+  - show spanning-tree
+  - show port-channel summary
+  - show ntp status
