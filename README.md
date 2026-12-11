@@ -26,10 +26,36 @@ py -m pip install netfish                    # core (pydantic + PyYAML)
 py -m pip install "netfish[netmiko,keyring]" # SSH via Netmiko, Windows Credential Manager
 py -m pip install "netfish[ssh]"             # native backend (states, reload, HA) over SSH
 py -m pip install "netfish[excel]"           # Excel reports
+py -m pip install "netfish[interactive]"     # colours and tables in the interactive mode (Rich)
 py -m pip install "netfish[all]"             # + scrapli, nornir, TTP/TextFSM, genie, excel
 ```
 
-Python 3.10 or later. Upgrading from 0.1.x: see [docs/migration-0.2.md](docs/migration-0.2.md).
+Python 3.10 or later. Upgrading: [docs/migration-0.3.md](docs/migration-0.3.md) (from 0.2.x),
+[docs/migration-0.2.md](docs/migration-0.2.md) (from 0.1.x).
+
+## New in 0.3.0
+
+- **Discovery** ([docs/discovery.md](docs/discovery.md)): `netfish discover -hf hosts.txt -u admin`
+  identifies each device (platform, model, family, version, serial, capabilities) with
+  read-only commands and writes `Inventory.csv/json`, `Capabilities.json` and a
+  `testbed.yaml` without passwords. `netfish pre` no longer needs `--platform`: devices
+  are detected (cache, then Netmiko SSHDetect verified with the device's own output), and
+  IOS-XE is never assumed.
+- **Capabilities** ([docs/device-capabilities.md](docs/device-capabilities.md)): hardware,
+  software and operational levels; profiles can skip commands for capabilities the
+  device does not have (`requires`, `models`, `families`).
+- **Health** ([docs/health-check.md](docs/health-check.md)): `netfish health` live or
+  `--snapshot`, with a transparent score; missing data is never a pass.
+- **Interactive mode** ([docs/interactive-mode.md](docs/interactive-mode.md)): run `netfish`
+  (or `nf`) on a terminal for menus that drive the same commands.
+- **HTML report v2** ([docs/html-reports.md](docs/html-reports.md)): activity tree, filters,
+  search, side-by-side diffs, dark mode, still one offline file.
+- **Reliability**: validation coverage with reason codes, strict PRE/POST compatibility
+  (`--force --force-reason`), manifest validation and optional HMAC signatures,
+  finer CLI error classes, more secrets masked and `report --sanitize`
+  ([docs/security.md](docs/security.md)).
+- `netfish parsers audit|test`, `netfish support` (support level per platform,
+  [docs/support-matrix.md](docs/support-matrix.md)). Planned work: [docs/roadmap.md](docs/roadmap.md).
 
 ## Change assurance in five commands
 
@@ -84,8 +110,8 @@ CHG12345/
   (no `eval`) and an expected-changes file. Declared changes are `EXPECTED`. Other
   differences are `CHANGE`, or `FAIL` on critical paths. Missing data is `PARTIAL`.
   `--wait-convergence` collects again until the validation passes.
-- **Reports** ([docs/reports.md](docs/reports.md)): a self-contained HTML page (no
-  JavaScript), Excel, JUnit XML and JSON, with secrets masked.
+- **Reports** ([docs/reports.md](docs/reports.md)): a self-contained HTML page (offline,
+  one hashed inline script), Excel, JUnit XML and JSON, with secrets masked.
 - **Golden snapshots** ([docs/golden.md](docs/golden.md)): named, verified baselines that
   you can compare against, export and import.
 
@@ -354,9 +380,11 @@ Genie SDK that the compatibility mode does not provide.
 ## CLI
 
 ```
+netfish                                   (interactive mode on a terminal; also: nf, netfish interactive)
 netfish pre | post | compare | validate | report | golden | reparse
+netfish discover | inventory list|show|clear-cache | health | support
 netfish learn | diff | exec | parse | run
-netfish profiles | features | parsers list          (short alias: nf)
+netfish profiles | features | parsers list|audit|test
 ```
 
 `netfish <command> --help` describes every option.

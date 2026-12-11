@@ -72,6 +72,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   offline file; the only script is allowed by its SHA-256 hash in the CSP.
   `docs/html-reports.md`.
 - The report model gains `tree`, `summary` and `health`, shared by every format.
+- `netfish support`: support level per platform (DISCOVERY, CONNECT, EXECUTE, RAW, PARSE,
+  LEARN, VALIDATE, ASSURANCE) with the evidence for each level.
+- Contracts for 0.4/0.5 (not implemented): `netfish.topology` data models and protocols
+  for topology, cross-device rules and drift; `netfish.vendors` adapter registry derived
+  from the existing tables. `netfish topology` and `netfish drift` only report that they
+  are planned. `docs/roadmap.md`.
+- Profiles accept `required_features` as an alias of `features`.
+- CI: coverage threshold (90%), CLI smoke tests, wheel and sdist install tests on Windows
+  and Linux, `pip-audit` of the runtime dependencies.
 - Profile commands accept `requires`, `models` and `families`; profiles accept
   `optional_features`. The `upgrade` and `datacenter` profiles skip vPC/FEX/NVE/EVPN and
   stack commands when the device reports the capability as not configured.

@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from ..exceptions import NetfishError
 
@@ -72,6 +72,16 @@ class Profile(BaseModel):
     commands: dict[str, list[ProfileCommand]] = Field(default_factory=dict)
     backup: bool = False
     validation: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _required_features_alias(cls, data: Any) -> Any:
+        """``required_features`` (0.3.0 spelling) is an alias of ``features``."""
+        if isinstance(data, Mapping) and "required_features" in data:
+            data = dict(data)
+            extra = data.pop("required_features") or []
+            data["features"] = list(dict.fromkeys([*(data.get("features") or []), *extra]))
+        return data
 
     @field_validator("commands", mode="before")
     @classmethod

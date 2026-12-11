@@ -19,8 +19,21 @@ jobs:
       # coverage run (not pytest --cov): the netfish pytest plugin is imported before
       # pytest-cov starts, which hid module-level lines from the report.
       - run: python -m coverage run --source=netfish -m pytest
-      - run: python -m coverage report --skip-empty
-      - run: netfish --version && nf --version
+      - run: python -m coverage report --skip-empty --fail-under=90
+      - name: CLI smoke tests
+        shell: bash
+        run: |
+          netfish --version && nf --version
+          netfish support
+          netfish parsers list > /dev/null
+          echo "show version" > cmds.txt && netfish parsers audit --os iosxe -cf cmds.txt
+          netfish health --help > /dev/null && netfish discover --help > /dev/null
+          # without a terminal the interactive mode must exit 2, never wait for input
+          set +e; netfish < /dev/null; rc=$?; set -e; test "$rc" = 2
+          set +e; netfish interactive < /dev/null; rc=$?; set -e; test "$rc" = 2
+          netfish pre -t examples/lab/testbed_mock.yaml --change SMOKE -o smoke -f interface platform
+          # a snapshot without the health profile lacks CPU/memory data: exit 4, never 0
+          set +e; netfish health --snapshot smoke/SMOKE/Pre_Checks; rc=$?; set -e; test "$rc" = 4
       - run: python -m build && python -m twine check dist/*
   genie-on-windows:
     # Prueba que los parsers de genie.libs.parser funcionan en Windows sin pyATS.
@@ -32,3 +45,44 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -e ".[dev,genie]"
       - run: python -m pytest tests/test_genie_compat.py tests/test_learn_routing.py -v
+  wheel-install:
+    # The built wheel and sdist install in a clean environment and run.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install build
+      - run: python -m build
+      - name: Install the wheel in a clean venv
+        shell: bash
+        run: |
+          python -m venv /tmp/wheel-env
+          if [ -f /tmp/wheel-env/Scripts/python.exe ]; then PY=/tmp/wheel-env/Scripts/python.exe; else PY=/tmp/wheel-env/bin/python; fi
+          "$PY" -m pip install dist/*.whl
+          cd /tmp && "$PY" -c "import netfish, netfish.discovery, netfish.health, netfish.interactive; print(netfish.__version__)"
+          "$PY" -m netfish --version
+          "$PY" -m netfish support
+      - name: Install the sdist in a clean venv
+        shell: bash
+        run: |
+          python -m venv /tmp/sdist-env
+          if [ -f /tmp/sdist-env/Scripts/python.exe ]; then PY=/tmp/sdist-env/Scripts/python.exe; else PY=/tmp/sdist-env/bin/python; fi
+          "$PY" -m pip install dist/*.tar.gz
+          cd /tmp && "$PY" -m netfish --version
+  audit:
+    # Known vulnerabilities in the runtime dependencies (core + common extras).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pip-audit
+      - run: python -m pip install ".[netmiko,keyring,excel,templates,interactive]"
+      - run: python -m pip_audit --skip-editable --progress-spinner off

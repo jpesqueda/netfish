@@ -40,11 +40,12 @@ and not counted. A device with no neighbors is `NOT_APPLICABLE` for that check.
 | `PASS` | Healthy | 1 | yes |
 | `WARNING` | Degraded | 0.5 | yes |
 | `FAIL` | Unhealthy | 0 | yes |
-| `UNKNOWN` | Data expected but missing, failed or unparseable | 0 | yes (not evaluated) |
+| `UNKNOWN` | Data missing from the snapshot, failed or unparseable | 0 | yes (not evaluated) |
 | `NOT_APPLICABLE` | The function is not present on the device | no | no |
-| `NOT_ASSESSED` | No data source in the snapshot or no parser for the platform yet | no | no |
+| `NOT_ASSESSED` | No parser for the platform yet, or a function not assessed yet (environment, logs) | no | no |
 
-Missing data is never `PASS`. `NOT_ASSESSED` checks are listed in the report so the
+Missing data is never `PASS`: a snapshot taken without the `health` profile usually
+lacks CPU and memory data, so those checks are `UNKNOWN` and the run exits 4. `NOT_ASSESSED` checks are listed in the report so the
 gaps are visible; for example CPU and memory on EOS and F5 have no parser yet.
 
 ## Score
