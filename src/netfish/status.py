@@ -14,6 +14,7 @@ piece of data it depends on was captured with ``SUCCESS`` on both sides.
 
 from __future__ import annotations
 
+import re
 import socket
 from collections.abc import Iterable
 from enum import Enum, IntEnum
@@ -46,6 +47,14 @@ class CaptureStatus(str, Enum):
     UNSUPPORTED = "UNSUPPORTED"
     MISSING_DATA = "MISSING_DATA"
     TIMEOUT = "TIMEOUT"
+    # 0.3.0: finer-grained errors (see :func:`classify_cli_error`)
+    AUTHORIZATION_ERROR = "AUTHORIZATION_ERROR"
+    COMMAND_NOT_SUPPORTED = "COMMAND_NOT_SUPPORTED"
+    PRIVILEGE_ERROR = "PRIVILEGE_ERROR"
+    EMPTY_OUTPUT = "EMPTY_OUTPUT"
+    INCOMPLETE_OUTPUT = "INCOMPLETE_OUTPUT"
+    SESSION_ERROR = "SESSION_ERROR"
+    DETECTION_ERROR = "DETECTION_ERROR"
 
     @property
     def ok(self) -> bool:
@@ -63,6 +72,16 @@ _CONNECTION_FAILURES = frozenset({
     CaptureStatus.CONNECTION_ERROR,
     CaptureStatus.AUTHENTICATION_ERROR,
     CaptureStatus.TIMEOUT,
+    CaptureStatus.SESSION_ERROR,
+    CaptureStatus.DETECTION_ERROR,
+})
+
+#: Statuses that mean the device *refused* a command it understood or did not
+#: know, as opposed to a transport problem.
+COMMAND_REJECTIONS = frozenset({
+    CaptureStatus.COMMAND_ERROR,
+    CaptureStatus.COMMAND_NOT_SUPPORTED,
+    CaptureStatus.UNSUPPORTED,
 })
 
 
@@ -171,20 +190,50 @@ def summarize_capture(statuses: Iterable[CaptureStatus]) -> CaptureStatus:
     return items[0] if len(set(items)) == 1 else CaptureStatus.MISSING_DATA
 
 
-#: First lines of a CLI reply that mean the device rejected the command
-#: (IOS/IOS-XE/NX-OS/EOS "% Invalid ...", Junos "syntax error").
-_CLI_ERROR_PREFIXES = ("% invalid", "% incomplete", "% ambiguous", "% unknown command",
-                       "% unrecognized", "syntax error")
+#: CLI error replies, matched against the *first* non-empty lines of an output
+#: only (IOS/IOS-XE/NX-OS/EOS "% ...", Junos "syntax error", Linux-like shells).
+#: Order matters: the first matching pattern wins.
+_CLI_ERRORS: tuple[tuple[re.Pattern[str], CaptureStatus], ...] = tuple(
+    (re.compile(rx, re.IGNORECASE), status) for rx, status in (
+        (r"^%?\s*(command\s+)?authori[sz]ation\s+failed", CaptureStatus.AUTHORIZATION_ERROR),
+        (r"^%?\s*command\s+not\s+authori[sz]ed", CaptureStatus.AUTHORIZATION_ERROR),
+        (r"^%?\s*(permission|access)\s+denied", CaptureStatus.AUTHORIZATION_ERROR),
+        (r"^%?\s*not\s+authori[sz]ed", CaptureStatus.AUTHORIZATION_ERROR),
+        (r"^%?\s*(insufficient|invalid)\s+privilege", CaptureStatus.PRIVILEGE_ERROR),
+        (r"^%\s*privilege\s+level", CaptureStatus.PRIVILEGE_ERROR),
+        (r"^%\s*invalid\s+(input|command)", CaptureStatus.COMMAND_NOT_SUPPORTED),
+        (r"^%\s*(unknown|unrecognized)\s+command", CaptureStatus.COMMAND_NOT_SUPPORTED),
+        (r"^unknown\s+command", CaptureStatus.COMMAND_NOT_SUPPORTED),
+        (r"^syntax\s+error", CaptureStatus.COMMAND_NOT_SUPPORTED),
+        (r"^%\s*(incomplete|ambiguous)\s+command", CaptureStatus.COMMAND_ERROR),
+        (r"^%\s*(incomplete|ambiguous)\b", CaptureStatus.COMMAND_ERROR),
+    ))
+
+#: How many non-empty lines at the head of an output are inspected. IOS prints
+#: the caret marker line before "% Invalid input", so two are not enough.
+_CLI_ERROR_HEAD = 3
+
+
+def classify_cli_error(output: str) -> CaptureStatus | None:
+    """The kind of CLI error ``output`` is, or ``None`` when it is not one.
+
+    Only the head of the output is checked: an error message *inside* a log,
+    a configuration or any legitimate output further down never counts. An
+    empty output is not an error (some commands legitimately print nothing).
+    """
+    head = [ln.strip() for ln in output.splitlines() if ln.strip()][:_CLI_ERROR_HEAD]
+    for line in head:
+        if line.startswith("^") and set(line) <= {"^", " "}:
+            continue  # IOS caret marker
+        for pattern, status in _CLI_ERRORS:
+            if pattern.match(line):
+                return status
+    return None
 
 
 def looks_like_cli_error(output: str) -> bool:
-    """True when the first non-empty lines of ``output`` are a CLI error reply.
-
-    Only the head of the output is checked so that logs or configs that merely
-    *contain* such text are not misread. An empty output is not an error.
-    """
-    head = [ln.strip().lower() for ln in output.splitlines() if ln.strip()][:3]
-    return any(ln.startswith(_CLI_ERROR_PREFIXES) for ln in head)
+    """True when the first non-empty lines of ``output`` are a CLI error reply."""
+    return classify_cli_error(output) is not None
 
 
 #: Precedence of exit codes when several conditions apply (most severe first).

@@ -114,6 +114,15 @@ def render_html(report: Mapping[str, Any]) -> str:
             r.get("status") in ("PASS", "SKIP", "EXPECTED"), r.get("device", ""),
             r.get("feature", "")))
         parts.append(f"<h2>Validation {badge(val.get('status'))}</h2>")
+        cov = val.get("coverage")
+        if cov:
+            parts.append(_table(
+                ["Total rules", "Required", "Executed", "Passed", "Failed", "Skipped",
+                 "Unmatched", "Missing data", "Required coverage"],
+                [[cov.get("total_rules"), cov.get("required_rules"), cov.get("executed"),
+                  cov.get("passed"), cov.get("failed"), cov.get("skipped"),
+                  cov.get("unmatched"), cov.get("missing_data"),
+                  f"{cov.get('required_coverage')}%"]]))
         parts.append(_table(
             ["Result", "Device", "Feature", "Check", "Path", "PRE", "POST", "Detail"],
             ([r.get("status"), r.get("device"), r.get("feature"), r.get("check"),

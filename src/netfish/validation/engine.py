@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..diff import Change
 from ..status import CaptureStatus, ExitCode, ResultStatus, worst_exit
+from .coverage import Reason, ValidationCoverage, compute_coverage
 from .operators import MISSING, OPERATORS, Params
 from .schema import Expectation, PathSpec, Policy, Rule, RuleSet
 
@@ -47,14 +48,24 @@ class CheckResult:
     post: Any = None
     expected: Any = None
     message: str = ""
-    #: "rule", "expected", "change", "collection"
+    #: "rule", "expected", "change", "collection", "coverage"
     source: str = "rule"
+    #: machine-readable reason when the check could not be evaluated
+    #: (see :class:`~netfish.validation.coverage.Reason`)
+    reason: str | None = None
+    #: index of the rule in its rule set (rule results only)
+    rule_id: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {"device": self.device, "feature": self.feature, "check": self.check,
-                "status": self.status.value, "path": self.path, "pre": _jsonable(self.pre),
-                "post": _jsonable(self.post), "expected": _jsonable(self.expected),
-                "message": self.message, "source": self.source}
+        out = {"device": self.device, "feature": self.feature, "check": self.check,
+               "status": self.status.value, "path": self.path, "pre": _jsonable(self.pre),
+               "post": _jsonable(self.post), "expected": _jsonable(self.expected),
+               "message": self.message, "source": self.source}
+        if self.reason:
+            out["reason"] = self.reason
+        if self.rule_id is not None:
+            out["rule_id"] = self.rule_id
+        return out
 
 
 def _jsonable(value: Any) -> Any:
@@ -69,23 +80,37 @@ _EXIT: dict[ResultStatus, ExitCode] = {
 }
 
 
+#: statuses that mean "this check was actually evaluated against data"
+EVALUATED = frozenset({R.PASS, R.EXPECTED, R.CHANGE, R.WARNING, R.FAIL})
+
+
 @dataclass
 class ValidationReport:
     results: list[CheckResult] = field(default_factory=list)
     change_id: str | None = None
     #: WARNING counts as a failure (exit 1) when strict
     strict: bool = False
+    #: rule coverage (None when no rule set was given)
+    coverage: ValidationCoverage | None = None
+
+    @property
+    def verified(self) -> bool:
+        """True when at least one check was evaluated against real data."""
+        return any(r.status in EVALUATED for r in self.results)
 
     @property
     def status(self) -> ResultStatus:
-        if not self.results:
-            return R.PARTIAL  # nothing was verified
+        if not self.results or not self.verified:
+            # nothing was verified: no checks, or every check skipped / unsupported
+            worst = R.worst(r.status for r in self.results)
+            return worst if worst.severity > R.PARTIAL.severity else R.PARTIAL
         return R.worst(r.status for r in self.results)
 
     @property
     def exit_code(self) -> ExitCode:
-        if not self.results:
-            return ExitCode.INCOMPLETE
+        if not self.results or not self.verified:
+            worst = worst_exit(*(_EXIT[r.status] for r in self.results))
+            return worst_exit(worst, ExitCode.INCOMPLETE)
         codes = [_EXIT[r.status] for r in self.results]
         if self.strict and any(r.status is R.WARNING for r in self.results):
             codes.append(ExitCode.FAILED)
@@ -114,12 +139,15 @@ class ValidationReport:
                 lines.append("  ".join("-" * w for w in widths) + "  " + "-" * 6)
         counts = self.counts()
         summary = ", ".join(f"{k} {v}" for k, v in counts.items() if v)
+        if self.coverage is not None:
+            lines += ["", self.coverage.render(self.status)]
         lines += ["", f"Validation status: {self.status.value} ({summary or 'no checks'})"]
         return "\n".join(lines)
 
     def to_dict(self) -> dict[str, Any]:
         return {"status": self.status.value, "exit_code": int(self.exit_code),
                 "change_id": self.change_id, "counts": self.counts(),
+                "coverage": self.coverage.to_dict() if self.coverage else None,
                 "results": [r.to_dict() for r in self.results]}
 
 
@@ -201,19 +229,40 @@ def _feature_problem(rec: DeviceCapture | None, feature: str, label: str
 
 def evaluate_rules(rules: RuleSet, post: Snapshot, pre: Snapshot | None = None
                    ) -> list[CheckResult]:
+    """Evaluate every rule on every device it applies to.
+
+    A rule that applies to no device at all is never dropped silently: it
+    yields one result with reason ``DEVICE_NOT_FOUND`` or
+    ``PLATFORM_NOT_MATCHED`` (``PARTIAL``, or ``SKIP`` for an optional rule).
+    """
     results: list[CheckResult] = []
     post_recs = post.records()
     pre_recs = pre.records() if pre is not None else {}
     devices = sorted(set(post.devices) | (set(pre.devices) if pre is not None else set()))
-    for rule in rules.rules:
-        for dev in devices:
-            if not any(fnmatchcase(dev, pat) for pat in rule.devices):
-                continue
+    for idx, rule in enumerate(rules.rules):
+        by_name = [d for d in devices if any(fnmatchcase(d, pat) for pat in rule.devices)]
+        matched = 0
+        for dev in by_name:
             rec = post_recs.get(dev) or pre_recs.get(dev)
             if rule.platforms and (rec is None or rec.os not in rule.platforms):
                 continue
-            results.extend(_eval_rule(rule, dev, post, post_recs.get(dev), pre,
-                                      pre_recs.get(dev) if pre is not None else None))
+            matched += 1
+            for r in _eval_rule(rule, dev, post, post_recs.get(dev), pre,
+                                pre_recs.get(dev) if pre is not None else None):
+                r.rule_id = idx
+                results.append(r)
+        if not matched:
+            if not by_name:
+                reason = Reason.DEVICE_NOT_FOUND
+                msg = f"no device matches {', '.join(rule.devices)}"
+            else:
+                reason = Reason.PLATFORM_NOT_MATCHED
+                msg = (f"{len(by_name)} device(s) matched by name, none on platform "
+                       f"{', '.join(rule.platforms)}")
+            results.append(CheckResult(
+                ",".join(rule.devices), rule.feature, rule.name,
+                R.SKIP if rule.optional else R.PARTIAL, message=f"rule not matched: {msg}",
+                reason=reason.value, rule_id=idx))
     return results
 
 
@@ -224,9 +273,12 @@ _ABSENCE_OK = frozenset({"exists", "not_exists", "not_contains", "unchanged", "a
 
 def _missing_value(rule: Rule, pre: Any, post: Any) -> str | None:
     """Why the rule cannot be evaluated on this object, or None."""
+    field = ".".join(rule.field) or "value"
+    if rule.operator == "unchanged" and pre is MISSING and post is MISSING:
+        # "unchanged" on a field that exists on neither side proves nothing
+        return f"{field} not present in PRE nor POST data"
     if rule.operator in _ABSENCE_OK:
         return None
-    field = ".".join(rule.field) or "value"
     if post is MISSING or post is None:
         return f"{field} not present in POST data"
     if rule.needs_pre and (pre is MISSING or pre is None):
@@ -246,7 +298,8 @@ def _eval_rule(rule: Rule, dev: str, post: Snapshot, prec: DeviceCapture | None,
         else:
             problem = _feature_problem(prerec, rule.feature, "PRE")
     if problem is not None:
-        return [result(problem[0], problem[1])]
+        return [result(problem[0], problem[1], reason=Reason.FEATURE_NOT_COLLECTED.value
+                       if problem[0] is not R.SKIP else Reason.FEATURE_NOT_SUPPORTED.value)]
 
     data_post = post.features.get(dev, {}).get(rule.feature, {})
     data_pre = pre.features.get(dev, {}).get(rule.feature, {}) if pre is not None else {}
@@ -269,7 +322,8 @@ def _eval_rule(rule: Rule, dev: str, post: Snapshot, prec: DeviceCapture | None,
         gap = _missing_value(rule, v_pre, v_post)
         if gap:
             out.append(result(R.SKIP if rule.optional else R.PARTIAL, gap, path=where,
-                              pre=v_pre if rule.needs_pre else None, post=v_post))
+                              pre=v_pre if rule.needs_pre else None, post=v_post,
+                              reason=Reason.REQUIRED_DATA_MISSING.value))
             continue
         outcome = op.func(v_pre if rule.needs_pre else None, v_post, params)
         if outcome.ok:
@@ -281,7 +335,8 @@ def _eval_rule(rule: Rule, dev: str, post: Snapshot, prec: DeviceCapture | None,
                           expected=rule.value))
     if not out:
         status = R.SKIP if rule.optional else R.PARTIAL
-        out.append(result(status, "no object matched the rule's select/where"))
+        out.append(result(status, "no object matched the rule's select/where",
+                          reason=Reason.OBJECT_NOT_MATCHED.value))
     return out
 
 
@@ -417,12 +472,17 @@ def validate(
     expected: Iterable[Expectation] = (),
     comparison: ComparisonReport | None = None,
     strict: bool = False,
+    min_coverage: float | None = None,
 ) -> ValidationReport:
     """Validate ``post`` (optionally against ``pre``) with rules and expected changes.
 
     When ``pre`` is given, the PRE/POST comparison is classified: changes that
     match ``expected`` are EXPECTED, others follow the rules' policy, expected
     changes that did not happen FAIL.
+
+    ``min_coverage`` (percent of *required* rules executed) adds an
+    ``INSUFFICIENT_COVERAGE`` result when the coverage is lower. Independently
+    of it, a rule set where no rule could be evaluated is never a pass.
     """
     from ..snapshot import compare
 
@@ -447,4 +507,17 @@ def validate(
                         path=".".join(e.path), expected=e.describe(),
                         message="cannot verify without a PRE snapshot", source="expected")
             for e in exps)
+    if rules is not None:
+        report.coverage = compute_coverage(rules, report.results)
+        if rules.rules and report.coverage.executed == 0:
+            report.results.append(CheckResult(
+                "*", "*", "validation coverage", R.PARTIAL,
+                message="no rule could be evaluated against the collected data",
+                source="coverage", reason=Reason.INSUFFICIENT_COVERAGE.value))
+        elif report.coverage.below(min_coverage):
+            report.results.append(CheckResult(
+                "*", "*", "validation coverage", R.PARTIAL,
+                message=f"required coverage {report.coverage.required_coverage:.2f}% is below "
+                        f"the minimum {min_coverage:.2f}%",
+                source="coverage", reason=Reason.INSUFFICIENT_COVERAGE.value))
     return report

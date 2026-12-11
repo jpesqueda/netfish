@@ -256,8 +256,11 @@ def test_cli_pre_post_compare_flow(tmp_path: Path, capsys: pytest.CaptureFixture
     assert main(["compare", "--change", "CHG1", "-o", str(tmp_path), "--json",
                  str(tmp_path / "c.json")]) == 1
     assert json.loads((tmp_path / "c.json").read_text("utf-8"))["changed"] is True
+    # a snapshot compared with itself is refused, even with --force (0.3.0)
     assert main(["compare", "--pre", str(act / "Pre_Checks"),
-                 "--post", str(act / "Pre_Checks")]) == 0
+                 "--post", str(act / "Pre_Checks")]) == 2
+    assert main(["compare", "--pre", str(act / "Pre_Checks"),
+                 "--post", str(act / "Pre_Checks"), "--force"]) == 2
     assert main(["compare", "--pre", str(act / "Pre_Checks")]) == 2
 
 

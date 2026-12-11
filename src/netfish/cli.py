@@ -33,6 +33,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from .assurance.compat import SnapshotCompatibilityError
 from .engine import get_engine
 from .exceptions import (
     NetfishError,
@@ -163,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=level, handlers=[handler])
     try:
         return _dispatch(args)
-    except SnapshotExistsError as exc:
+    except (SnapshotExistsError, SnapshotCompatibilityError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return int(ExitCode.INVALID_INPUT)
     except (SnapshotIntegrityError, SnapshotError) as exc:

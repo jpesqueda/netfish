@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import dataclasses
 import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -48,7 +49,7 @@ POST = snap({"Gi1": {"oper_status": "down", "description": EVIL},
 
 
 def test_build_report_statuses() -> None:
-    same = build_report(PRE, pre=PRE)
+    same = build_report(dataclasses.replace(PRE, snapshot_id="copy"), pre=PRE)
     assert same["status"] == "PASS" and same["exit_code"] == 0
     rep = build_report(POST, pre=PRE)
     assert rep["status"] == "CHANGE" and rep["exit_code"] == 1

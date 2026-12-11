@@ -71,6 +71,7 @@ def add_parsers(sub: Any) -> None:
             p.add_argument("--pre", type=Path,
                            help="PRE snapshot to compare with (default: latest of the activity)")
             _validation_args(p)
+            _assurance_args(p)
             p.add_argument("--report", metavar="FORMATS",
                            help="Also write reports to <CHANGE>/Reports: comma-separated "
                                 "json, html, xlsx, junit")
@@ -96,6 +97,7 @@ def add_parsers(sub: Any) -> None:
     v.add_argument("--json", type=Path, help="Also write the results as JSON here")
     v.add_argument("--no-verify", action="store_true", help="Skip the integrity check")
     _validation_args(v, standalone=True)
+    _assurance_args(v)
 
     r = sub.add_parser("report", help="Write HTML / Excel / JUnit / JSON reports of an activity",
                        description="Build reports from saved snapshots (offline). The latest "
@@ -114,6 +116,14 @@ def add_parsers(sub: Any) -> None:
                    help="Output directory (default: <CHANGE>/Reports, or the current directory)")
     r.add_argument("--title", help="Report title")
     r.add_argument("--no-verify", action="store_true", help="Skip the integrity check")
+    red = r.add_mutually_exclusive_group()
+    red.add_argument("--redact", dest="redaction", action="store_const", const="redacted",
+                     help="Mask known secrets (passwords, keys, communities...); the default")
+    red.add_argument("--sanitize", dest="redaction", action="store_const", const="sanitized",
+                     help="Also anonymize hostnames, IP/MAC addresses and serial numbers "
+                          "for sharing outside the organization")
+    r.set_defaults(redaction="redacted")
+    _assurance_args(r)
 
     g = sub.add_parser("golden", help="Manage golden (baseline) snapshots",
                        description="Named, verified baselines of a known-good state. Store: "
@@ -147,6 +157,9 @@ def add_parsers(sub: Any) -> None:
     gp.add_argument("--exclude", "-e", nargs="*", default=[],
                     help="Extra fields to ignore (fnmatch, e.g. '*.counters')")
     gp.add_argument("--json", type=Path, help="Also write the comparison as JSON here")
+    gp.add_argument("--strict-integrity", action="store_true",
+                    help="Also fail on unlisted files, schema v1 snapshots and unsigned "
+                         "manifests when $NETFISH_SNAPSHOT_KEY is set")
     store_arg(gp)
     ge = gsub.add_parser("export", help="Export a golden snapshot to a zip file")
     ge.add_argument("name")
@@ -175,6 +188,7 @@ def add_parsers(sub: Any) -> None:
     c.add_argument("--json", type=Path, help="Also write the comparison as JSON here")
     c.add_argument("--no-verify", action="store_true",
                    help="Skip the SHA-256 integrity check (not recommended)")
+    _assurance_args(c)
 
 
 def _validation_args(p: argparse.ArgumentParser, standalone: bool = False) -> None:
@@ -188,6 +202,23 @@ def _validation_args(p: argparse.ArgumentParser, standalone: bool = False) -> No
     g.add_argument("--expected", "-e", type=Path,
                    help="Expected changes YAML (implies --validate on post)")
     g.add_argument("--strict", action="store_true", help="WARNING results fail (exit 1)")
+    g.add_argument("--min-coverage", type=float, metavar="PCT",
+                   help="Minimum required-rule coverage in percent; lower is PARTIAL "
+                        "(a rule set where no rule ran is always PARTIAL)")
+
+
+def _assurance_args(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("snapshot assurance")
+    g.add_argument("--strict-integrity", action="store_true",
+                   help="Also fail on unlisted files, schema v1 snapshots and unsigned "
+                        "manifests when $NETFISH_SNAPSHOT_KEY is set")
+    g.add_argument("--force", action="store_true",
+                   help="Compare PRE/POST pairs the activity policy blocks (different change "
+                        "IDs, POST older than PRE, other profile, platform or device "
+                        "identity). Recorded in the results; never turns missing data or "
+                        "integrity errors into PASS")
+    g.add_argument("--force-reason", metavar="TEXT",
+                   help="Why --force was needed (stored with the comparison)")
 
 
 def _collection_args(p: argparse.ArgumentParser) -> None:
@@ -303,12 +334,23 @@ def _validate_cmd(args: argparse.Namespace) -> int:
         raise TestbedError("give --snapshot (and optionally --pre), or --change")
     return int(_run_validation(post, pre, rules, expected, activity if args.change else None,
                                strict=args.strict, verify=not args.no_verify,
-                               json_path=args.json))
+                               json_path=args.json, assurance=_assurance(args)))
+
+
+def _assurance(args: argparse.Namespace) -> dict[str, Any]:
+    """Snapshot assurance options shared by compare/validate/report/post."""
+    if getattr(args, "force_reason", None) and not getattr(args, "force", False):
+        raise TestbedError("--force-reason needs --force")
+    return {"strict_integrity": bool(getattr(args, "strict_integrity", False)),
+            "force": bool(getattr(args, "force", False)),
+            "force_reason": getattr(args, "force_reason", None),
+            "min_coverage": getattr(args, "min_coverage", None)}
 
 
 def _run_validation(post_dir: Path, pre_dir: Path | None, rules: Any, expected: list[Any],
                     activity: Any, *, strict: bool, verify: bool,
-                    json_path: Path | None) -> ExitCode:
+                    json_path: Path | None, assurance: dict[str, Any] | None = None
+                    ) -> ExitCode:
     from .assurance.activity import Activity
     from .logging_setup import activity_log
     from .snapshot import Snapshot
@@ -316,10 +358,18 @@ def _run_validation(post_dir: Path, pre_dir: Path | None, rules: Any, expected: 
 
     ctx = activity_log(activity.logs / "validation.log") if isinstance(
         activity, Activity) else _null()
+    from .snapshot import compare
+
+    opts = assurance or {}
+    strict_int = bool(opts.get("strict_integrity"))
     with ctx:
-        post = Snapshot.load(post_dir, verify=verify)
-        pre = Snapshot.load(pre_dir, verify=verify) if pre_dir else None
-        report = validate(post, pre=pre, rules=rules, expected=expected, strict=strict)
+        post = Snapshot.load(post_dir, verify=verify, strict_integrity=strict_int)
+        pre = Snapshot.load(pre_dir, verify=verify,
+                            strict_integrity=strict_int) if pre_dir else None
+        comparison = compare(pre, post, policy="activity", force=bool(opts.get("force")),
+                             force_reason=opts.get("force_reason")) if pre else None
+        report = validate(post, pre=pre, rules=rules, expected=expected, strict=strict,
+                          comparison=comparison, min_coverage=opts.get("min_coverage"))
         for r in report.results:
             if r.status.severity >= report.status.severity and r.status.value != "PASS":
                 log.info("%s %s/%s %s: %s", r.status.value, r.device, r.feature, r.path,
@@ -506,19 +556,21 @@ def _collect(args: argparse.Namespace) -> int:
          ("Snapshot", path), ("Log", log_path), *convergence,
          ("Execution time", _hms(time.monotonic() - started))])
     code = snap.exit_code()
+    opts = _assurance(args) if phase == "post" else {}
     if pre_dir is not None and not validating:
         print()
         code = worst_exit(code, _run_compare(pre_dir, path, activity, exclude=[],
-                                             verify=True, json_path=None))
+                                             verify=True, json_path=None, **_cmp_opts(opts)))
     if validating:
         print()
         code = worst_exit(code, _run_validation(path, pre_dir, rules, expected, activity,
                                                 strict=args.strict, verify=True,
-                                                json_path=None))
+                                                json_path=None, assurance=opts))
     if report_formats:
         print()
         _write_report(path, pre_dir or (activity.latest("pre") if activity.snapshots("pre")
-                                        else None), activity, report_formats)
+                                        else None), activity, report_formats,
+                      **_cmp_opts(opts))
     return int(code)
 
 
@@ -556,7 +608,8 @@ def _golden_cmd(args: argparse.Namespace) -> int:
             raise TestbedError("give --snapshot SNAPSHOT or --change")
         print(f"Golden: {golden.name} ({golden.meta.get('description') or 'no description'})")
         return int(_run_compare(golden.snapshot_dir, post, activity, exclude=args.exclude,
-                                verify=True, json_path=args.json))
+                                verify=True, json_path=args.json, policy="golden",
+                                strict_integrity=args.strict_integrity))
     if cmd == "export":
         print(f"Exported to {store.export(args.name, args.dest)}")
         return int(ExitCode.OK)
@@ -588,7 +641,8 @@ def _report_cmd(args: argparse.Namespace) -> int:
     else:
         raise TestbedError("give --snapshot (and optionally --pre), or --change")
     return _write_report(post_dir, pre_dir, activity, formats, validation_path=args.validation,
-                         dest=args.dest, title=args.title, verify=not args.no_verify)
+                         dest=args.dest, title=args.title, verify=not args.no_verify,
+                         redaction=args.redaction, **_cmp_opts(_assurance(args)))
 
 
 def _parse_formats(value: str) -> list[str]:
@@ -608,17 +662,27 @@ def _parse_formats(value: str) -> list[str]:
     return formats
 
 
+def _cmp_opts(opts: dict[str, Any]) -> dict[str, Any]:
+    return {k: opts[k] for k in ("strict_integrity", "force", "force_reason") if k in opts}
+
+
 def _write_report(post_dir: Path, pre_dir: Path | None, activity: Any, formats: list[str], *,
                   validation_path: Path | None = None, dest: Path | None = None,
-                  title: str | None = None, verify: bool = True) -> int:
+                  title: str | None = None, verify: bool = True,
+                  redaction: str = "redacted", strict_integrity: bool = False,
+                  force: bool = False, force_reason: str | None = None) -> int:
     from .reports import build_report, write_reports
-    from .snapshot import Snapshot
+    from .snapshot import Snapshot, compare
 
-    post = Snapshot.load(post_dir, verify=verify)
-    pre = Snapshot.load(pre_dir, verify=verify) if pre_dir else None
+    post = Snapshot.load(post_dir, verify=verify, strict_integrity=strict_integrity)
+    pre = Snapshot.load(pre_dir, verify=verify,
+                        strict_integrity=strict_integrity) if pre_dir else None
+    comparison = compare(pre, post, policy="activity", force=force,
+                         force_reason=force_reason) if pre is not None else None
     validation = _find_validation(validation_path, activity, post.snapshot_id)
-    report = build_report(post, pre=pre, validation=validation, post_path=post_dir,
-                          pre_path=pre_dir, title=title)
+    report = build_report(post, pre=pre, comparison=comparison, validation=validation,
+                          post_path=post_dir, pre_path=pre_dir, title=title,
+                          redaction=redaction)  # type: ignore[arg-type]
     dest = dest or (activity.root / "Reports" if activity is not None else Path("."))
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     files = write_reports(report, dest, formats, stem=f"report_{stamp}")
@@ -729,11 +793,13 @@ def _compare(args: argparse.Namespace) -> int:
         raise TestbedError("give --pre and --post, or --change")
     return int(_run_compare(pre, post, activity if args.change else None,
                             exclude=args.exclude, verify=not args.no_verify,
-                            json_path=args.json))
+                            json_path=args.json, **_cmp_opts(_assurance(args))))
 
 
 def _run_compare(pre: Path, post: Path, activity: Any, *, exclude: list[str], verify: bool,
-                 json_path: Path | None) -> ExitCode:
+                 json_path: Path | None, policy: str = "activity",
+                 strict_integrity: bool = False, force: bool = False,
+                 force_reason: str | None = None) -> ExitCode:
     from .assurance.activity import Activity
     from .logging_setup import activity_log
     from .snapshot import compare
@@ -742,7 +808,11 @@ def _run_compare(pre: Path, post: Path, activity: Any, *, exclude: list[str], ve
         activity, Activity) else _null()
     with log_ctx:
         log.info("compare pre=%s post=%s", pre, post)
-        report = compare(pre, post, exclude=exclude, verify=verify)
+        if force:
+            log.warning("comparison forced: %s", force_reason or "no reason given")
+        report = compare(pre, post, exclude=exclude, verify=verify, policy=policy,
+                         strict_integrity=strict_integrity, force=force,
+                         force_reason=force_reason)
         log.info("comparison status=%s issues=%d", report.status.value, len(report.issues))
     _banner("NETFISH PRE/POST COMPARISON")
     _kv([("PRE", pre), ("POST", post)])

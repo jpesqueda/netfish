@@ -46,6 +46,22 @@ When several conditions apply, the most severe one wins:
 | `PARSE_ERROR` | The output could not be parsed or failed schema validation |
 | `UNSUPPORTED` | No parser or feature for this platform |
 | `MISSING_DATA` | Nothing was captured (not requested on one side, parser found no data) |
+| `AUTHORIZATION_ERROR` | 0.3.0: the device refused the command for this user (`% Authorization failed`, `Command not authorized`, `Permission denied`, `Access denied`) |
+| `COMMAND_NOT_SUPPORTED` | 0.3.0: the device does not know the command (`% Invalid input detected`, `% Unknown command`, `syntax error`) |
+| `PRIVILEGE_ERROR` | 0.3.0: the command needs a higher privilege level |
+| `EMPTY_OUTPUT` / `INCOMPLETE_OUTPUT` | 0.3.0: reserved for parsers and backends that can tell an empty or truncated reply |
+| `SESSION_ERROR` | 0.3.0: the CLI session broke after login |
+| `DETECTION_ERROR` | 0.3.0: discovery could not determine the platform reliably |
+
+CLI errors are recognised only in the **first three non-empty lines** of an output
+(after the IOS caret marker), so an error string inside a log, a banner or a
+configuration never turns a good capture into a failure. `% Incomplete` and
+`% Ambiguous command` stay `COMMAND_ERROR`; `% Invalid input` was `COMMAND_ERROR` in 0.2.0
+and is `COMMAND_NOT_SUPPORTED` in 0.3.0.
+
+Optional profile commands are skipped only when the device does not know them
+(`COMMAND_NOT_SUPPORTED`, `COMMAND_ERROR`, `UNSUPPORTED`). An authorization, privilege,
+timeout or session error is always reported, never hidden as a skip.
 
 A legitimately empty command output is `SUCCESS` with an empty file; a failed
 command is never stored as an empty output.
@@ -62,7 +78,22 @@ command is never stored as an empty output.
 | `ERROR` | A device failed to connect in PRE or POST | 3 |
 
 `EXPECTED`, `WARNING`, `FAIL`, `SKIP` and `UNSUPPORTED` are used by the validation
-engine (planned for 0.2.0, phase 4).
+engine (see [validation.md](validation.md)).
+
+### Results that are never PASS (0.3.0)
+
+| Scenario | Result |
+|---|---|
+| All required checks passed | `PASS` |
+| Required checks missing / required data not collected | `PARTIAL` |
+| All checks skipped, or no check executed | `PARTIAL` |
+| Device unreachable | `ERROR` |
+| Required rule matched no device or platform | `PARTIAL` (`DEVICE_NOT_FOUND`, `PLATFORM_NOT_MATCHED`) |
+| Optional rule matched nothing | `SKIP` |
+| Unexpected change on a critical path | `FAIL` |
+| Declared change that did not happen | `FAIL` |
+| PRE and POST are the same snapshot | refused by the CLI; `PARTIAL` through the API |
+| Field absent from both PRE and POST for `unchanged` | `PARTIAL` (`REQUIRED_DATA_MISSING`) |
 
 ## Snapshot integrity
 
@@ -83,3 +114,47 @@ overwritten, even with `--overwrite`.
 
 Snapshots written by netfish 0.1.x (schema v1) still load; they carry no checksums, so
 the comparison report includes a warning that their integrity cannot be verified.
+
+### Manifest validation (0.3.0)
+
+Before a snapshot is used, `Snapshot.load()` also checks:
+
+- the required metadata (`schema_version`, `snapshot_id` as a UUID, `taken_at` as
+  ISO-8601, `netfish_version`, `captures`, `layout`, `files`);
+- that **every file named in the layout is covered by the checksum table** and stays
+  inside the snapshot directory;
+- that every feature captured as `SUCCESS`/`PARTIAL` has its data file.
+
+`--strict-integrity` (on `compare`, `post`, `validate`, `report`, `golden compare`) also
+fails on files that the manifest does not list, on schema v1 snapshots, and on unsigned
+manifests when `NETFISH_SNAPSHOT_KEY` is set.
+
+### Authenticity: HMAC signatures
+
+SHA-256 checksums detect corruption and accidental edits, **not deliberate tampering**:
+anyone who can edit a data file can also rewrite the checksum table. For audits, set
+`NETFISH_SNAPSHOT_KEY` (keep it outside the snapshot, e.g. in a vault). Snapshots are then
+signed with HMAC-SHA256 over the whole manifest, and the signature is verified on every
+load; a modified manifest or a wrong key is an integrity error. A signed snapshot loaded
+without the key is accepted with a warning that the signature was not verified.
+
+### PRE/POST compatibility (0.3.0)
+
+`netfish compare`, `post --compare`, `validate --pre` and `report --pre` apply the
+**activity** policy and refuse pairs that should not be compared:
+
+| Check | activity | golden | drift |
+|---|---|---|---|
+| same snapshot UUID | refused (cannot be forced) | refused | refused |
+| different change IDs | refused | allowed | allowed |
+| POST taken before PRE | refused | warning | warning |
+| different profiles | refused | warning | warning |
+| device platform changed | refused | refused | warning |
+| device identity (serial) changed | refused | warning | warning |
+| different capture scope / schema / netfish version | warning | warning | warning |
+
+`--force --force-reason "..."` compares a refused pair anyway; the override and its
+reason are stored in the comparison (`compatibility` in the JSON) and shown as `FORCED:`
+warnings. `--force` never affects integrity errors or missing data, which still keep the
+result away from `PASS`. A software upgrade changes the version, not the serial number, so
+it is never refused. `golden compare` uses the golden policy.

@@ -82,6 +82,17 @@ def write_xlsx(report: Mapping[str, Any], path: Path) -> None:
                [(r.get("status"), r.get("device"), r.get("feature"), r.get("check"),
                  r.get("path"), _flat(r.get("pre")), _flat(r.get("post")), r.get("message"))
                 for r in val.get("results") or []])
+        cov = val.get("coverage")
+        if cov:
+            _sheet(wb, "Coverage", ("Metric", "Value"),
+                   [(k.replace("_", " ").capitalize(), v) for k, v in cov.items()
+                    if not isinstance(v, (dict, list))]
+                   + [(f"Reason {k}", v) for k, v in (cov.get("reasons") or {}).items()])
+            _sheet(wb, "Rule coverage", ("Rule", "Feature", "Required", "Bucket", "Devices",
+                                         "Reasons"),
+                   [(r.get("name"), r.get("feature"), r.get("required"), r.get("bucket"),
+                     r.get("devices"), ", ".join(r.get("reasons") or []))
+                    for r in cov.get("rules") or []])
     comp = report.get("comparison")
     if comp is not None:
         _sheet(wb, "Changes", ("Device", "Scope", "Name", "Kind", "Path", "Before", "After"),

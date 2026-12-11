@@ -56,8 +56,24 @@ def _cases(report: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
 def render_junit(report: Mapping[str, Any]) -> bytes:
     root = ET.Element("testsuites", name=_x(report.get("title")))
     totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
-    for dev, cases in sorted(_cases(report).items()):
+    all_cases = _cases(report)
+    # one summary case carries the overall status, so a JUnit consumer can never
+    # see a green run when the report itself is PARTIAL, ERROR or FAIL
+    cov = (report.get("validation") or {}).get("coverage") or {}
+    summary = f"overall status {report.get('status')} (exit code {report.get('exit_code')})"
+    if cov:
+        summary += (f"; required rule coverage {cov.get('required_coverage')}% "
+                    f"({cov.get('executed')}/{cov.get('total_rules')} rules executed)")
+    all_cases.setdefault("netfish", []).insert(0, {
+        "name": "overall activity status", "status": report.get("status"),
+        "message": summary, "classname": "netfish.summary"})
+    for dev, cases in sorted(all_cases.items()):
         suite = ET.SubElement(root, "testsuite", name=_x(dev))
+        if dev == "netfish" and cov:
+            props = ET.SubElement(suite, "properties")
+            for key, value in cov.items():
+                if not isinstance(value, (dict, list)):
+                    ET.SubElement(props, "property", name=f"coverage.{key}", value=_x(value))
         counts = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
         for case in cases:
             counts["tests"] += 1

@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..exceptions import NetfishError
-from ..logging_setup import redact
+from ..redaction import RedactionMode, Sanitizer
+from ..redaction import scrub as _scrub
 from ..status import ExitCode, ResultStatus, worst_exit
 
 if TYPE_CHECKING:
@@ -35,13 +36,35 @@ def _text(value: Any) -> str:
 
 def scrub(value: Any) -> Any:
     """Mask secrets in every string of a JSON-like structure."""
-    if isinstance(value, str):
-        return redact(value)
-    if isinstance(value, Mapping):
-        return {str(k): scrub(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [scrub(v) for v in value]
-    return value
+    return _scrub(value, "redacted")
+
+
+def sanitizer_for(*snaps: Snapshot | None) -> Sanitizer:
+    """A :class:`~netfish.redaction.Sanitizer` that knows the snapshots' names and serials."""
+    hosts: set[str] = set()
+    serials: set[str] = set()
+    for snap in snaps:
+        if snap is None:
+            continue
+        hosts.update(snap.devices)
+        for ident in (snap.identities or {}).values():
+            hosts.update(str(ident.get(k)) for k in ("hostname", "fqdn") if ident.get(k))
+            if ident.get("serial_number"):
+                serials.add(str(ident["serial_number"]))
+        for feats in snap.features.values():
+            plat = feats.get("platform") or {}
+            if isinstance(plat, dict):
+                if plat.get("hostname"):
+                    hosts.add(str(plat["hostname"]))
+                if plat.get("serial"):
+                    serials.add(str(plat["serial"]))
+    return Sanitizer(hostnames=hosts, serials=serials)
+
+
+def _integrity(snap: Snapshot | None) -> dict[str, Any] | None:
+    if snap is None or snap.integrity is None:
+        return None
+    return snap.integrity.to_dict()
 
 
 def _snapshot_info(snap: Snapshot | None, path: Path | None) -> dict[str, Any] | None:
@@ -93,8 +116,14 @@ def build_report(post: Snapshot, *, pre: Snapshot | None = None,
                  comparison: ComparisonReport | None = None,
                  validation: Mapping[str, Any] | None = None,
                  post_path: Path | None = None, pre_path: Path | None = None,
-                 title: str | None = None) -> dict[str, Any]:
+                 title: str | None = None,
+                 redaction: RedactionMode = "redacted") -> dict[str, Any]:
     """The report model: plain JSON-compatible data, secrets masked.
+
+    Every output format (console, JSON, HTML, Excel, JUnit) is rendered from
+    this one model, so their statuses always agree. ``redaction="sanitized"``
+    also replaces hostnames, addresses and serial numbers with placeholders;
+    the snapshots themselves are never modified.
 
     The overall status never hides a collection problem: a POST capture that is
     incomplete makes the report at least PARTIAL, an unreachable device ERROR.
@@ -133,9 +162,15 @@ def build_report(post: Snapshot, *, pre: Snapshot | None = None,
             "warnings": list(comparison.warnings)},
         "validation": None if validation is None else {
             "status": validation["status"], "counts": dict(validation.get("counts", {})),
+            "coverage": validation.get("coverage"),
             "results": list(validation.get("results", []))},
+        "integrity": {"pre": _integrity(pre), "post": _integrity(post)},
+        "compatibility": None if comparison is None else comparison.compatibility,
+        "identities": {**(pre.identities if pre is not None else {}), **post.identities},
+        "redaction": redaction,
     }
-    return scrub(report)  # type: ignore[no-any-return]
+    sanitizer = sanitizer_for(pre, post) if redaction == "sanitized" else None
+    return _scrub(report, redaction, sanitizer)  # type: ignore[no-any-return]
 
 
 def write_reports(report: Mapping[str, Any], dest: Path, formats: Iterable[str],

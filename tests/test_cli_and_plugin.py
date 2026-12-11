@@ -35,7 +35,7 @@ def test_cli_exec_learn_diff(tmp_path: Path, capsys: pytest.CaptureFixture[str])
     capsys.readouterr()
     assert main(["diff", str(a), str(b), "--json", str(tmp_path / "d.json")]) == 1
     assert "Loopback0.enabled" in capsys.readouterr().out
-    assert main(["diff", str(a), str(a)]) == 0
+    assert main(["diff", str(a), str(a)]) == 4  # same snapshot: nothing verified
 
 
 def test_cli_run_writes_reports(tmp_path: Path) -> None:
