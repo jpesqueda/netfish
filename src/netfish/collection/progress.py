@@ -35,6 +35,7 @@ class ProgressState:
     commands_total: int = 0
     commands_done: int = 0
     commands_failed: int = 0
+    commands_unsupported: int = 0
     parse_total: int = 0
     parse_done: int = 0
     parse_failed: int = 0
@@ -54,7 +55,8 @@ class ProgressState:
     def to_dict(self) -> dict[str, Any]:
         return {k: getattr(self, k) for k in (
             "devices_total", "devices_running", "devices_completed", "devices_failed",
-            "commands_total", "commands_done", "commands_failed", "parse_total",
+            "commands_total", "commands_done", "commands_failed", "commands_unsupported",
+            "parse_total",
             "parse_done", "parse_failed", "models_total", "models_done", "errors")} | {
             "commands_pending": self.commands_pending, "elapsed": round(self.elapsed, 1)}
 
@@ -84,7 +86,9 @@ class ProgressTracker:
                 s.models_total += int(data.get("models", 0))
             elif kind == "command":
                 s.commands_done += 1
-                if not data.get("ok", True):
+                if data.get("status") in ("UNSUPPORTED", "NOT_APPLICABLE"):
+                    s.commands_unsupported += 1
+                elif not data.get("ok", True):
                     s.commands_failed += 1
                     s.errors += 1
             elif kind == "parse_planned":

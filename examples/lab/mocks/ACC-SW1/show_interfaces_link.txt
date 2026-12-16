@@ -1,0 +1,6 @@
+Port           Name               Down Time      Up Time
+Gi1/0/1        USER-PC-101        00:00:00       3w2d
+Gi1/0/2        PRINTER-2F         00:00:00       3w2d
+Gi1/0/3                           3w2d           00:00:00
+Te1/1/1        UPLINK-DIST-1      00:00:00       3w2d
+Te2/1/1        UPLINK-DIST-2      00:00:00       3w2d

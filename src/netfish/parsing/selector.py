@@ -38,6 +38,27 @@ from ..collection.status import ParseStatus
 from ..exceptions import EmptyOutputError, ParserNotFoundError
 
 CANDIDATES = ("native", "plugin", "ntc", "genie")
+
+#: answers that mean "the feature/process is not configured" rather than a
+#: rejected command or a parser problem. Only short outputs are considered.
+FEATURE_NOT_ENABLED = re.compile(
+    r"^\s*%?\s*(?:"
+    r"BGP not active|BGP instance .* not found|"
+    r"OSPF:? (?:No router process|not running|Router process .* not running)|"
+    r"(?:IP-)?EIGRP.*(?:not running|No (?:EIGRP|router) process)|"
+    r"(?:LLDP|CDP) is not (?:enabled|running)|"
+    r"Spanning tree instance\(s\) for .* (?:does|do) not exist|"
+    r"(?:HSRP|VRRP) is not (?:configured|enabled)|"
+    r"No (?:spanning tree instances|VRFs?) (?:exist|configured)|"
+    r"(?:Power over Ethernet|PoE) (?:is )?not supported|"
+    r"Device-tracking is not enabled|DHCP Snooping is disabled"
+    r")", re.IGNORECASE | re.MULTILINE)
+
+
+def feature_not_enabled(output: str) -> bool:
+    """True for a short answer saying the feature is not configured/running."""
+    text = (output or "").strip()
+    return bool(text) and len(text.splitlines()) <= 3 and bool(FEATURE_NOT_ENABLED.search(text))
 FEATURE_CANDIDATES = frozenset({"native", "plugin", "genie"})
 DEFAULT_ORDER = ("native", "plugin", "ntc", "genie")
 ORDER_ENV = "NETFISH_PARSER_ORDER"
@@ -321,6 +342,11 @@ class ParserSelector:
         allowed = set(candidates) if candidates is not None else set(CANDIDATES)
         if spec is not None and spec.parsers is not None:
             allowed &= set(spec.parsers)
+        if feature_not_enabled(output):
+            out.status = ParseStatus.VALID_EMPTY
+            out.warnings.append("feature not enabled on the device")
+            out.duration = time.perf_counter() - t0
+            return out
         avail = self.available(platform, command, allowed)
         rows_needed = data_lines(output)
         last_error: str | None = None

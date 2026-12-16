@@ -135,6 +135,13 @@ def _build() -> argparse.ArgumentParser:
         np = sub.add_parser(noun, help=f"List {what}")
         nsub = np.add_subparsers(dest="action", required=True)
         nsub.add_parser("list", help=f"List {what}")
+        if noun == "features":
+            det = nsub.add_parser("detect", help="Learn models that a command file can build "
+                                                 "(auto learn detection, offline)")
+            det.add_argument("--os", required=True, help="Platform (iosxe, nxos, eos, ...)")
+            det.add_argument("-cf", "--command-file", required=True, type=Path,
+                             help="Command file (one show command per line)")
+            det.add_argument("--json", action="store_true", help="Print JSON")
         if noun == "profiles":
             show = nsub.add_parser("show", help="Show a profile as YAML")
             show.add_argument("name")
@@ -233,6 +240,22 @@ def _list_things(args: argparse.Namespace) -> int:
              str(len(p.all_commands())), "yes" if p.backup else "no", p.description)
             for p in list_profiles()]
         _table(("Profile", "Platforms", "Features", "Commands", "Backup", "Description"), rows)
+        return 0
+    if args.cmd == "features" and args.action == "detect":
+        from .cli_activity import read_command_file
+        from .collection.registry import detect_features
+
+        found = detect_features(args.os, read_command_file(args.command_file))
+        if getattr(args, "json", False):
+            print(json.dumps(found, indent=2))
+            return 0
+        if not found:
+            print(f"No learn model can be built from {args.command_file} on {args.os}")
+            return 0
+        _table(("Feature", "Model", "Commands present", "Missing"),
+               [(f, "complete" if d["complete"] else "PARTIAL", "; ".join(d["have"]),
+                 "; ".join(d["missing"]) or "-") for f, d in found.items()])
+        print("\nPartial models are reported as PARTIAL/UNVERIFIED, never as PASS.")
         return 0
     if args.cmd == "features":
         from .ops import get_feature, list_features

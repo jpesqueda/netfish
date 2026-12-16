@@ -1,0 +1,3 @@
+aaa new-model
+ntp server 192.0.2.250
+snmp-server location LAB-SYNTHETIC

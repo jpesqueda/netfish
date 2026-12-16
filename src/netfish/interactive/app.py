@@ -71,6 +71,9 @@ class Collect:
     timestamp: bool = False
     overwrite: bool = False
     cache: str = "use"  # use, refresh, off
+    discover: bool = False
+    auto_learn: bool = True
+    command_retries: int = 0
 
     def argv(self, phase: str) -> list[str]:
         assert self.source is not None
@@ -97,6 +100,12 @@ class Collect:
             a.append("--refresh")
         elif self.cache == "off":
             a.append("--no-cache")
+        if self.discover:
+            a.append("--discover")
+        if not self.auto_learn:
+            a.append("--no-auto-learn")
+        if self.command_retries:
+            a += ["--command-retries", str(self.command_retries)]
         return a
 
     def plan(self) -> list[tuple[str, Any]]:
@@ -116,6 +125,9 @@ class Collect:
             ("Backend", self.backend),
             ("Discovery cache", {"use": "use", "refresh": "refresh", "off": "disabled"}[
                 self.cache]),
+            ("Discovery before collection", "Enabled" if self.discover else "Disabled"),
+            ("Auto learn detection", "Enabled" if self.auto_learn else "Disabled"),
+            ("Command retries (timeouts)", self.command_retries),
         ]
 
 
@@ -284,6 +296,50 @@ def _advanced(ui: UI, c: Collect) -> None:
                                                        c.overwrite)
     cache = ui.ask("Discovery cache (use, refresh, off)", c.cache)
     c.cache = cache if cache in ("use", "refresh", "off") else "use"
+    c.discover = ui.confirm("Run discovery before collecting (identity + confidence)",
+                            c.discover)
+    c.auto_learn = ui.confirm("Auto learn detection (build models from the commands file)",
+                              c.auto_learn)
+    c.command_retries = min(ui.integer("Command retries after a timeout (max 3)",
+                                       c.command_retries, 0), 3)
+
+
+def _ask_profile(ui: UI, current: str) -> str:
+    """Profile selection with the available profiles listed."""
+    from ..profiles import list_profiles
+
+    try:
+        names = [p.name for p in list_profiles()]
+    except Exception:  # pragma: no cover - broken user profile
+        names = []
+    if names:
+        ui.line(" Profiles: " + ", ".join(names))
+    value = ui.ask("Activity profile (- for default features)", current or None) or ""
+    if value and names and value not in names and not Path(value).exists():
+        ui.warn(f"unknown profile {value!r}; the CLI will refuse it")
+    return value
+
+
+def _detect_from_file(ui: UI, platform: str, command_file: str) -> None:
+    if not command_file:
+        return
+    run_cli(ui, ["features", "detect", "--os", platform or "iosxe", "-cf", command_file])
+
+
+def _retry_failed(ui: UI, c: Collect, phase: str, snapshot: Path,
+                  password: str | None) -> None:
+    """Offer --retry-failed when the snapshot has failed or incomplete devices."""
+    m = _manifest(snapshot)
+    caps = m.get("captures") or {}
+    failed = [d for d, info in caps.items()
+              if isinstance(info, dict) and info.get("status") not in ("SUCCESS", None)]
+    if not failed:
+        return
+    ui.warn(f"{len(failed)} device(s) failed or are incomplete: {', '.join(sorted(failed))}")
+    if not ui.confirm("Retry failed devices now (authentication failures are not retried)",
+                      False):
+        return
+    run_cli(ui, [*c.argv(phase), "--retry-failed", str(snapshot)], password)
 
 
 # --------------------------------------------------------------------------- #
@@ -295,7 +351,7 @@ def pre_menu(ui: UI, s: Session) -> None:
     c.username, password = ask_credentials(ui, s, c.source)
     c.platform = ui.ask("Platform (auto = detect)", c.platform or "auto")
     c.platform = "" if c.platform.lower() == "auto" else c.platform
-    c.profile = ui.ask("Activity profile (- for default features)", c.profile or None)
+    c.profile = _ask_profile(ui, c.profile)
     cf = ui.path("Command file", c.command_file or None, required=False)
     c.command_file = str(cf) if cf else ""
     c.backup = ui.confirm("Configuration backup", c.backup)
@@ -305,9 +361,19 @@ def pre_menu(ui: UI, s: Session) -> None:
         ui.header("EXECUTION PLAN")
         ui.kv(c.plan())
         choice = ui.menu("PRE ACTIVITY SNAPSHOT",
-                         [("1", "Execute"), ("2", "Modify Options")])
+                         [("1", "Execute"), ("2", "Modify Options"),
+                          ("3", "Preview Collection Plan (dry run)"),
+                          ("4", "Detect Learn Models from Command File")])
         if choice == "2":
             _advanced(ui, c)
+            continue
+        if choice == "3":
+            run_cli(ui, [*c.argv("pre"), "--dry-run"], password)
+            _pause(ui)
+            continue
+        if choice == "4":
+            _detect_from_file(ui, c.platform, c.command_file)
+            _pause(ui)
             continue
         break
     s.last = c
@@ -315,6 +381,7 @@ def pre_menu(ui: UI, s: Session) -> None:
     code = run_cli(ui, c.argv("pre"), password)
     if code in (0, 1, 3, 4):
         s.last_pre = str(_activity_root(c) / "Pre_Checks")
+        _retry_failed(ui, c, "pre", Path(s.last_pre), password)
 
 
 def _activity_root(c: Collect) -> Path:
@@ -348,6 +415,15 @@ def post_menu(ui: UI, s: Session) -> None:
                ("Command file", base.command_file or "-"),
                ("Configuration backup", "Enabled" if base.backup else "Disabled")])
         ui.line()
+        coll = m.get("collection")
+        stored = coll if isinstance(coll, dict) and (
+            coll.get("testbed") or coll.get("inventory")) else None
+        if base.source is None and stored:
+            # no memory of this session, but the PRE manifest has its settings
+            ui.kv([("Stored PRE settings", "profile, command files, options (no passwords)")])
+            if ui.confirm("Reuse PRE settings stored in the snapshot (--reuse-pre)", True):
+                _post_reuse_pre(ui, s, pre_dir, stored)
+                return
         reuse = base.source is not None and ui.confirm("Reuse PRE settings", True)
     if reuse:
         c = Collect(**vars(base))
@@ -394,6 +470,26 @@ def post_menu(ui: UI, s: Session) -> None:
     code = run_cli(ui, argv, password)
     if code in (0, 1, 3, 4):
         s.last_post = str(_activity_root(c) / "Post_Checks")
+        _retry_failed(ui, c, "post", Path(s.last_post), password)
+
+
+def _post_reuse_pre(ui: UI, s: Session, pre_dir: Path, stored: dict[str, Any]) -> None:
+    """POST from the settings stored in the PRE manifest (``netfish post --reuse-pre``)."""
+    argv = ["post", "--pre", str(pre_dir), "--reuse-pre", "--compare"]
+    password: str | None = None
+    if stored.get("username") and not stored.get("testbed"):
+        ui.line(f" Username from the PRE settings: {stored['username']}")
+        password = ui.secret("Password")
+    change = stored.get("change_id")
+    root = pre_dir.parent
+    argv += ["-o", str(root.parent if change else root)]
+    if change:
+        argv += ["--change", str(change)]
+    if ui.confirm("Generate reports", True):
+        argv += ["--report", ui.ask("Report formats", "html,xlsx")]
+    if not ui.confirm("Execute POST snapshot", True):
+        return
+    run_cli(ui, argv, password)
 
 
 # --------------------------------------------------------------------------- #
@@ -616,7 +712,8 @@ def parser_menu(ui: UI, s: Session) -> None:
         choice = ui.menu("PARSER TOOLS", [
             ("1", "List Available Parsers"), ("2", "List Learn Features"),
             ("3", "Parser Coverage Audit"), ("4", "Parse RAW Output"), ("5", "Test Parser"),
-            ("6", "Reparse Snapshot")])
+            ("6", "Reparse Snapshot"), ("7", "Snapshot Parser Coverage"),
+            ("8", "Detect Learn Models from Command File")])
         try:
             if choice == "1":
                 run_cli(ui, ["parsers", "list"])
@@ -634,6 +731,13 @@ def parser_menu(ui: UI, s: Session) -> None:
                     run_cli(ui, ["parse", "--os", os_name, "--command", cmd, "--file", str(raw)])
                 else:
                     run_cli(ui, ["parsers", "test", "--os", os_name, "-c", cmd, "-f", str(raw)])
+            elif choice == "7":
+                snap = ui.path("Snapshot", s.last_post or s.last_pre or None)
+                run_cli(ui, ["parsers", "coverage", "--snapshot", str(snap)])
+            elif choice == "8":
+                os_name = ui.ask("Platform", s.last.platform or "iosxe")
+                cf = ui.path("Command file", s.last.command_file or None)
+                _detect_from_file(ui, os_name, str(cf))
             else:
                 snap = ui.path("Snapshot", s.last_pre or None)
                 argv = ["reparse", "--snapshot", str(snap)]

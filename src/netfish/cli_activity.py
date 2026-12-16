@@ -875,6 +875,7 @@ def _collect(args: argparse.Namespace) -> int:
          ("Items", f"{summary['items_ok']} ok, {summary['items_failed']} failed"),
          ("Commands", f"{tracker.state.commands_done} executed, "
                       f"{tracker.state.commands_failed} failed, "
+                      f"{tracker.state.commands_unsupported} unsupported, "
                       f"{sum(p.get('counts', {}).get('deduplicated', 0) for p in snap.plans.values())}"
                       " duplicate request(s) served from the cycle cache"),
          ("Snapshot", path), ("Log", log_path), *convergence,

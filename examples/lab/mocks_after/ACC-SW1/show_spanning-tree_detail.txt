@@ -1,0 +1,17 @@
+
+ VLAN0010 is executing the rstp compatible Spanning Tree protocol
+  Bridge Identifier has priority 32768, sysid 10, address 0000.5e00.5300
+  Configured hello time 2, max age 20, forward delay 15, transmit hold-count 6
+  Current root has priority 24586, address 0000.5e00.0001
+  Root port is 2000 (Port-channel1), cost 2000
+  Topology change flag not set, detected flag not set
+  Number of topology changes 4 last change occurred 3w2d ago
+          from Port-channel1
+
+ VLAN0030 is executing the rstp compatible Spanning Tree protocol
+  Bridge Identifier has priority 32768, sysid 30, address 0000.5e00.5300
+  Current root has priority 24606, address 0000.5e00.0001
+  Root port is 2000 (Port-channel1), cost 2000
+  Topology change flag not set, detected flag not set
+  Number of topology changes 2 last change occurred 3w2d ago
+          from Port-channel1
