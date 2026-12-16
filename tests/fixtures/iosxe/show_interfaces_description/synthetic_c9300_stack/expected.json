@@ -1,0 +1,44 @@
+{
+  "interfaces": {
+    "Vl10": {
+      "status": "up",
+      "protocol": "up",
+      "description": "USERS"
+    },
+    "Gi0/0": {
+      "status": "up",
+      "protocol": "up",
+      "description": "OOB-MGMT"
+    },
+    "Gi1/0/1": {
+      "status": "up",
+      "protocol": "up",
+      "description": "USER-PC-101"
+    },
+    "Gi1/0/2": {
+      "status": "down",
+      "protocol": "down",
+      "description": "SPARE"
+    },
+    "Gi1/0/3": {
+      "status": "up",
+      "protocol": "up",
+      "description": "PHONE-AP-103"
+    },
+    "Te1/1/1": {
+      "status": "up",
+      "protocol": "up",
+      "description": "UPLINK-DIST1-Te1/0/10"
+    },
+    "Te2/1/1": {
+      "status": "up",
+      "protocol": "up",
+      "description": "UPLINK-DIST2-Te1/0/10"
+    },
+    "Po1": {
+      "status": "up",
+      "protocol": "up",
+      "description": "UPLINK-DIST"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+Interface                MAC Address    Method  Domain  Status Fg  Session ID
+--------------------------------------------------------------------------------------------
+Gi1/0/3                  0011.2233.4455 mab     VOICE   Auth        0A0A0A02000000123456ABCD
+Gi1/0/3                  0050.5612.3456 dot1x   DATA    Auth        0A0A0A02000000133456ABCD
+
+Key to Session Events Blocked Status Flags:
+
+  A - Applying Policy (multi-line status for details)
+  D - Awaiting Deletion
+  F - Final Removal in progress
+  I - Awaiting IIF ID allocation
+  P - Pushed Session
+  R - Removing User Profile (multi-line status for details)
+  U - Applying User Profile (multi-line status for details)
+  X - Unknown Blocker
+
+Runnable methods list:
+   Handle  Priority  Name
+     12        5     dot1x
+     13       10     webauth
+     14       15     mab

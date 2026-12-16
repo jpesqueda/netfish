@@ -1,0 +1,15 @@
+
+Module   Available     Used     Remaining
+          (Watts)     (Watts)    (Watts) 
+------   ---------   --------   ---------
+1           570.0       21.5       548.5
+2           570.0        0.0       570.0
+Interface Admin  Oper       Power   Device              Class Max
+                            (Watts)                            
+--------- ------ ---------- ------- ------------------- ----- ----
+Gi1/0/1   auto   off        0.0     n/a                 n/a   30.0 
+Gi1/0/2   auto   off        0.0     n/a                 n/a   30.0 
+Gi1/0/3   auto   on         6.3     IP Phone 8845       2     30.0 
+Gi1/0/4   auto   on         15.2    C9120AXI-B          4     30.0 
+--------- ------ ---------- ------- ------------------- ----- ----
+Totals:          2    on    21.5

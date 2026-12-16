@@ -1,0 +1,46 @@
+{
+  "items": {
+    "c93xx Stack": {
+      "description": "c93xx Stack",
+      "pid": "C9300-48P",
+      "vid": "V02",
+      "serial": "FOC2345X0AB"
+    },
+    "Switch 1": {
+      "description": "C9300-48P",
+      "pid": "C9300-48P",
+      "vid": "V02",
+      "serial": "FOC2345X0AB"
+    },
+    "Switch 1 - Power Supply A": {
+      "description": "Switch 1 - Power Supply A",
+      "pid": "PWR-C1-715WAC",
+      "vid": "V02",
+      "serial": "DCB2341A1B2"
+    },
+    "Switch 1 FRU Uplink Module 1": {
+      "description": "8x10G Uplink Module",
+      "pid": "C9300-NM-8X",
+      "vid": "V02",
+      "serial": "FOC23440XYZ"
+    },
+    "Te1/1/1": {
+      "description": "SFP-10GBase-LR",
+      "pid": "SFP-10G-LR",
+      "vid": "V02",
+      "serial": "AGD2201ABCD"
+    },
+    "Switch 2": {
+      "description": "C9300-48P",
+      "pid": "C9300-48P",
+      "vid": "V02",
+      "serial": "FOC2345X0CD"
+    },
+    "Switch 2 - Power Supply A": {
+      "description": "Switch 2 - Power Supply A",
+      "pid": "PWR-C1-715WAC",
+      "vid": "V02",
+      "serial": "DCB2341C3D4"
+    }
+  }
+}

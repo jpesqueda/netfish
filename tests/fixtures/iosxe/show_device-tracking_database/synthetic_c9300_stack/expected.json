@@ -1,0 +1,33 @@
+{
+  "entries": {
+    "10.10.10.102|10": {
+      "source": "ARP",
+      "ip": "10.10.10.102",
+      "mac": "0050.5612.3457",
+      "interface": "Gi1/0/1",
+      "vlan": 10,
+      "state": "REACHABLE",
+      "age": "45s"
+    },
+    "10.10.10.101|10": {
+      "source": "DH4",
+      "ip": "10.10.10.101",
+      "mac": "0050.5612.3456",
+      "interface": "Gi1/0/3",
+      "vlan": 10,
+      "state": "REACHABLE",
+      "age": "12s"
+    },
+    "10.20.0.55|20": {
+      "source": "ARP",
+      "ip": "10.20.0.55",
+      "mac": "0011.2233.4455",
+      "interface": "Gi1/0/3",
+      "vlan": 20,
+      "state": "REACHABLE",
+      "age": "2mn"
+    }
+  },
+  "total": 3,
+  "dynamic": 3
+}

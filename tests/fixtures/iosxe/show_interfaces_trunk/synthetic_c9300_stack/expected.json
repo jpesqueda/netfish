@@ -1,0 +1,13 @@
+{
+  "interfaces": {
+    "Po1": {
+      "mode": "on",
+      "encapsulation": "802.1q",
+      "status": "trunking",
+      "native_vlan": 999,
+      "vlans_allowed": "10,20,30",
+      "vlans_active": "10,20,30",
+      "vlans_forwarding": "10,20,30"
+    }
+  }
+}

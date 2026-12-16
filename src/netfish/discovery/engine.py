@@ -239,6 +239,7 @@ class DiscoveryEngine:
         if fp.conclusive and fp.best is not None:
             res.platform, res.score = fp.best.platform, fp.best.score
             res.status = DiscoveryStatus.SUCCESS
+            res.verified = True
             if ans is not None and ans.platform:
                 if ans.platform == fp.best.platform:
                     res.method = "sshdetect+cli"
@@ -301,6 +302,10 @@ class DiscoveryEngine:
                     if self.cache is not None:
                         self.cache.invalidate(target.host, target.port, "platform mismatch")
                     return
+                if fp.conclusive and fp.platform == res.platform:
+                    res.verified = True
+                    res.evidence.append({"source": "cli", "command": cmd,
+                                         "detail": f"confirms {res.platform}"})
         backend = getattr(getattr(session, "backend", None), "name", None)
         res.identity = build_identity(res.platform, outputs, host=target.host,
                                       port=target.port, driver=res.driver, backend=backend,

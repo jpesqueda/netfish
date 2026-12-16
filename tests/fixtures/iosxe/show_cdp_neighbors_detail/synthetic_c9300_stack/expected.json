@@ -1,0 +1,71 @@
+{
+  "neighbors": {
+    "TenGigabitEthernet1/1/1|DIST1.example.net": {
+      "device_id": "DIST1.example.net",
+      "entry_addresses": [
+        "10.0.0.1"
+      ],
+      "management_addresses": [
+        "10.0.0.1"
+      ],
+      "platform": "cisco C9500-24Y4C",
+      "capabilities": [
+        "Router",
+        "Switch",
+        "IGMP"
+      ],
+      "local_interface": "TenGigabitEthernet1/1/1",
+      "remote_interface": "TenGigabitEthernet1/0/10",
+      "holdtime": 155,
+      "software_version": "Cisco IOS Software [Cupertino], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.9.4a, RELEASE SOFTWARE (fc3)",
+      "vtp_domain": "",
+      "native_vlan": "999",
+      "duplex": "full"
+    },
+    "TenGigabitEthernet2/1/1|DIST2.example.net": {
+      "device_id": "DIST2.example.net",
+      "entry_addresses": [
+        "10.0.0.2"
+      ],
+      "management_addresses": [
+        "10.0.0.2"
+      ],
+      "platform": "cisco C9500-24Y4C",
+      "capabilities": [
+        "Router",
+        "Switch",
+        "IGMP"
+      ],
+      "local_interface": "TenGigabitEthernet2/1/1",
+      "remote_interface": "TenGigabitEthernet1/0/10",
+      "holdtime": 162,
+      "software_version": "Cisco IOS Software [Cupertino], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.9.4a, RELEASE SOFTWARE (fc3)",
+      "vtp_domain": "",
+      "native_vlan": "999",
+      "duplex": "full"
+    },
+    "GigabitEthernet1/0/3|SEP001122334455": {
+      "device_id": "SEP001122334455",
+      "entry_addresses": [
+        "10.20.0.55"
+      ],
+      "management_addresses": [
+        "10.20.0.55"
+      ],
+      "platform": "Cisco IP Phone 8845",
+      "capabilities": [
+        "Host",
+        "Phone",
+        "Two-port",
+        "Mac",
+        "Relay"
+      ],
+      "local_interface": "GigabitEthernet1/0/3",
+      "remote_interface": "Port 1",
+      "holdtime": 133,
+      "software_version": "sip8845_65.14-1-1SR1-2",
+      "duplex": "full"
+    }
+  },
+  "total": 3
+}

@@ -326,8 +326,9 @@ def print_table(results: Sequence[Any]) -> None:
         rows.append((names[i], r.host, display_name(r.platform) if r.ok else "UNKNOWN",
                      (ident.model if ident and ident.model else "UNKNOWN"),
                      (ident.software_version if ident and ident.software_version else "-"),
-                     r.method or "-", r.status.value))
-    _table(("Hostname", "IP", "Platform", "Model", "Version", "Method", "Status"), rows)
+                     r.method or "-", r.confidence.value, r.status.value))
+    _table(("Hostname", "IP", "Platform", "Model", "Version", "Method", "Confidence",
+            "Status"), rows)
 
 
 def _inventory(args: argparse.Namespace) -> int:

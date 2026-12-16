@@ -1,0 +1,115 @@
+{
+  "fans": {
+    "Switch 1 Fan 1": {
+      "state": "OK",
+      "ok": true
+    },
+    "Switch 1 Fan 2": {
+      "state": "OK",
+      "ok": true
+    },
+    "Switch 1 Fan 3": {
+      "state": "OK",
+      "ok": true
+    },
+    "Switch 1 Fan Ps-1": {
+      "state": "OK",
+      "ok": true
+    },
+    "Switch 1 Fan Ps-2": {
+      "state": "NOT PRESENT",
+      "ok": null
+    },
+    "Switch 2 Fan 1": {
+      "state": "OK",
+      "ok": true
+    },
+    "Switch 2 Fan 2": {
+      "state": "OK",
+      "ok": true
+    },
+    "Switch 2 Fan 3": {
+      "state": "OK",
+      "ok": true
+    },
+    "Switch 2 Fan Ps-1": {
+      "state": "OK",
+      "ok": true
+    },
+    "Switch 2 Fan Ps-2": {
+      "state": "NOT PRESENT",
+      "ok": null
+    }
+  },
+  "power_supplies": {
+    "1A": {
+      "pid": "PWR-C1-715WAC",
+      "present": true,
+      "serial": "DCB2341A1B2",
+      "state": "OK",
+      "ok": true,
+      "sys_power": "Good",
+      "poe_power": "Good",
+      "watts": 715
+    },
+    "1B": {
+      "state": "Not Present",
+      "ok": null,
+      "present": false
+    },
+    "2A": {
+      "pid": "PWR-C1-715WAC",
+      "present": true,
+      "serial": "DCB2341C3D4",
+      "state": "OK",
+      "ok": true,
+      "sys_power": "Good",
+      "poe_power": "Good",
+      "watts": 715
+    },
+    "2B": {
+      "state": "Not Present",
+      "ok": null,
+      "present": false
+    }
+  },
+  "temperature": {
+    "Switch 1 System Temperature": {
+      "state": "OK",
+      "ok": true
+    },
+    "Switch 1 inlet": {
+      "value_c": 29,
+      "state": "GREEN",
+      "ok": true,
+      "yellow_threshold_c": 46,
+      "red_threshold_c": 56
+    },
+    "Switch 1 hotspot": {
+      "value_c": 45,
+      "state": "GREEN",
+      "ok": true,
+      "yellow_threshold_c": 105,
+      "red_threshold_c": 125
+    },
+    "Switch 2 System Temperature": {
+      "state": "OK",
+      "ok": true
+    },
+    "Switch 2 inlet": {
+      "value_c": 30,
+      "state": "GREEN",
+      "ok": true,
+      "yellow_threshold_c": 46,
+      "red_threshold_c": 56
+    },
+    "Switch 2 hotspot": {
+      "value_c": 47,
+      "state": "GREEN",
+      "ok": true,
+      "yellow_threshold_c": 105,
+      "red_threshold_c": 125
+    }
+  },
+  "sensors": {}
+}

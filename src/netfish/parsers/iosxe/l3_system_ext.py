@@ -83,8 +83,15 @@ class ShowVrrpBrief(BaseParser):
             elif "IPv4" in tok[2:idx]:
                 entry["address_family"] = "IPv4"
             if after:
-                entry["master"] = after[0].replace("(local)", "")
-                entry["master_is_local"] = "(local)" in after[0]
+                first = after[0]
+                pair = re.match(r"^(?P<m>[^()\s]+)\((?P<g>[^)]+)\)$", first)
+                if pair and pair.group("g").lower() != "local":
+                    # IOS-XE 16+: "Master addr(Group addr)" in one token.
+                    entry["master"], entry["virtual_ip"] = pair.group("m"), pair.group("g")
+                    entry["master_is_local"] = False
+                else:
+                    entry["master"] = first.replace("(local)", "")
+                    entry["master_is_local"] = "(local)" in first
             if len(after) > 1:
                 entry["virtual_ip"] = after[1]
             out[f"{tok[0]}:{tok[1]}"] = entry

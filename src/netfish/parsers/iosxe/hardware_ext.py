@@ -79,12 +79,20 @@ class ShowEnvironmentAll(BaseParser):
     os = ("iosxe", "ios")
     commands = ("show environment all", "show environment")
 
-    _IS = re.compile(r"^(?P<what>(?:SYSTEM\s+)?(?:FAN|TEMPERATURE|POWER)(?:\s+SUPPLY)?"
-                     r"(?:\s+[\w-]+)?)\s+is\s+(?P<state>.+?)\s*$", re.IGNORECASE)
+    # "Switch 1 FAN 1 is OK", "FAN PS-1 is OK", "Switch 1: SYSTEM TEMPERATURE is OK",
+    # "POWER SUPPLY 1 is OK", "FAN is OK" (classic IOS).
+    _IS = re.compile(r"^(?:Switch\s+(?P<sw>\d+):?\s+)?(?P<what>(?:SYSTEM\s+)?(?:FAN|TEMPERATURE"
+                     r"|POWER)(?:\s+SUPPLY)?(?:\s+[\w-]+)?)\s+is\s+(?P<state>.+?)\s*$",
+                     re.IGNORECASE)
     _FAN_ROW = re.compile(r"^\s*(?P<sw>\d+)\s+(?P<fan>\d+)\s+(?P<speed>\d+)\s+(?P<state>\S+)"
                           r"(?:\s+(?P<air>.+?))?\s*$")
     _PS_ROW = re.compile(r"^\s*(?P<id>\d+[A-Z])\s+(?P<rest>.+?)\s*$")
-    _TEMP_VALUE = re.compile(r"^(?:System )?Temperature Value\s*:\s*(?P<v>-?\d+)", re.IGNORECASE)
+    _PS_FULL = re.compile(r"^(?P<pid>\S+)\s+(?P<sn>\S+)\s+(?P<status>\S.*?)\s+"
+                          r"(?P<sys>Good|Bad|n/a|N/A|Not Available)\s+"
+                          r"(?P<poe>Good|Bad|n/a|N/A|Not Available)\s+(?P<w>\d+)$",
+                          re.IGNORECASE)
+    _TEMP_VALUE = re.compile(r"^(?P<name>[\w-]+\s+)?Temperature Value\s*:\s*(?P<v>-?\d+)",
+                             re.IGNORECASE)
     _TEMP_STATE = re.compile(r"^(?:System )?Temperature State\s*:\s*(?P<s>\S+)", re.IGNORECASE)
     _TEMP_THR = re.compile(r"^(?P<color>Yellow|Red|Green)\s+Threshold\s*:\s*(?P<v>-?\d+)",
                            re.IGNORECASE)
@@ -96,6 +104,8 @@ class ShowEnvironmentAll(BaseParser):
         sensors: dict[str, Any] = {}
         section: str | None = None
         sensor_pos: dict[str, int] | None = None
+        switch: str | None = None          # stack member of the lines that follow
+        temp: dict[str, Any] | None = None  # temperature entry the next lines describe
         for raw in output.splitlines():
             line = raw.strip()
             if not line or SEPARATOR.match(line):
@@ -113,25 +123,35 @@ class ShowEnvironmentAll(BaseParser):
                 section = "ps"
                 continue
             if m := self._TEMP_VALUE.match(line):
-                temps.setdefault("system", {})["value_c"] = int(m.group("v"))
+                name = (m.group("name") or "system").strip().lower()
+                tkey = f"Switch {switch} {name}" if switch else name
+                temp = temps.setdefault(tkey, {})
+                temp["value_c"] = int(m.group("v"))
                 continue
             if m := self._TEMP_STATE.match(line):
                 st = m.group("s")
-                temps.setdefault("system", {}).update({"state": st, "ok": state_ok(st)})
+                if temp is None:
+                    temp = temps.setdefault(f"Switch {switch} system" if switch else "system", {})
+                temp.update({"state": st, "ok": state_ok(st)})
                 continue
             if m := self._TEMP_THR.match(line):
-                temps.setdefault("system", {})[f"{m.group('color').lower()}_threshold_c"] = \
-                    int(m.group("v"))
+                if temp is None:
+                    temp = temps.setdefault(f"Switch {switch} system" if switch else "system", {})
+                temp[f"{m.group('color').lower()}_threshold_c"] = int(m.group("v"))
                 continue
             if m := self._IS.match(line):
-                what, state = m.group("what").upper(), m.group("state").strip()
+                if m.group("sw"):
+                    switch = m.group("sw")
+                what, state = " ".join(m.group("what").upper().split()), m.group("state").strip()
                 entry = {"state": state, "ok": state_ok(state)}
-                if "FAN" in what:
-                    fans[what.title()] = entry
-                elif "TEMPERATURE" in what:
-                    temps[what.title()] = {**temps.get(what.title(), {}), **entry}
+                prefix = f"Switch {switch} " if switch else ""
+                if "TEMPERATURE" in what:
+                    temps[f"{prefix}{what.title()}"] = entry
+                    temp = None
+                elif "FAN" in what:
+                    fans[unique_key(fans, f"{prefix}{what.title()}")] = entry
                 else:
-                    psus[what.title()] = entry
+                    psus[unique_key(psus, f"{prefix}{what.title()}")] = entry
                 section = None
                 continue
             if section == "sensor" and sensor_pos is not None:
@@ -154,6 +174,15 @@ class ShowEnvironmentAll(BaseParser):
                 if re.match(r"(?i)not present", rest):
                     psus[m.group("id")] = {"state": "Not Present", "ok": None, "present": False}
                     continue
+                full = self._PS_FULL.match(rest)
+                if full:  # status may contain spaces ("No Input Power")
+                    st = full.group("status")
+                    psus[m.group("id")] = _clean_ps({
+                        "pid": full.group("pid"), "present": True,
+                        "serial": full.group("sn"), "state": st, "ok": state_ok(st),
+                        "sys_power": full.group("sys"), "poe_power": full.group("poe"),
+                        "watts": to_int(full.group("w"))})
+                    continue
                 tok = rest.split()
                 entry = {"pid": tok[0], "present": True}
                 if len(tok) >= 3:
@@ -167,6 +196,10 @@ class ShowEnvironmentAll(BaseParser):
         if not (fans or psus or temps or sensors):
             return {}
         return {"fans": fans, "power_supplies": psus, "temperature": temps, "sensors": sensors}
+
+
+def _clean_ps(entry: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in entry.items() if v is not None}
 
 
 class ShowPowerInline(BaseParser):

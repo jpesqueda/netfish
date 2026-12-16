@@ -1,0 +1,23 @@
+{
+  "port_channels": {
+    "Po1": {
+      "group": 1,
+      "flags": "SU",
+      "protocol": "LACP",
+      "layer": "L2",
+      "status": "up",
+      "members": {
+        "Te1/1/1": {
+          "flags": "P",
+          "bundled": true
+        },
+        "Te2/1/1": {
+          "flags": "P",
+          "bundled": true
+        }
+      }
+    }
+  },
+  "channel_groups_in_use": 1,
+  "aggregators": 1
+}

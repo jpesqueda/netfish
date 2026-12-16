@@ -1,0 +1,45 @@
+{
+  "neighbors": {
+    "Te1/1/1|DIST1.example.net": {
+      "local_interface": "Te1/1/1",
+      "management_addresses": [
+        "10.0.0.1"
+      ],
+      "chassis_id": "0050.56aa.0001",
+      "port_id": "Te1/0/10",
+      "port_description": "DOWNLINK-ACC-SW1",
+      "system_name": "DIST1.example.net",
+      "system_description": "Cisco IOS Software [Cupertino], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.9.4a, RELEASE SOFTWARE (fc3)",
+      "time_remaining": 101,
+      "system_capabilities": [
+        "B",
+        "R"
+      ],
+      "enabled_capabilities": [
+        "B",
+        "R"
+      ]
+    },
+    "Te2/1/1|DIST2.example.net": {
+      "local_interface": "Te2/1/1",
+      "management_addresses": [
+        "10.0.0.2"
+      ],
+      "chassis_id": "0050.56aa.0002",
+      "port_id": "Te1/0/10",
+      "port_description": "DOWNLINK-ACC-SW1",
+      "system_name": "DIST2.example.net",
+      "system_description": "Cisco IOS Software [Cupertino], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.9.4a, RELEASE SOFTWARE (fc3)",
+      "time_remaining": 95,
+      "system_capabilities": [
+        "B",
+        "R"
+      ],
+      "enabled_capabilities": [
+        "B",
+        "R"
+      ]
+    }
+  },
+  "total": 2
+}

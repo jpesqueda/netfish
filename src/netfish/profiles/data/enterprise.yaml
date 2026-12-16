@@ -1,0 +1,165 @@
+# Netfish activity profile: enterprise (0.3.1). Read-only commands only.
+#
+# Full collection for maintenance windows on enterprise networks, focused on
+# Cisco Catalyst (IOS / IOS-XE). Every command is classified (see
+# docs/enterprise-profile.md):
+#   Required              no flag: missing evidence makes the device PARTIAL
+#   Optional              optional: true - rejected by the device -> SKIPPED
+#   Capability dependent  requires: [...] - runs only when the capability is
+#                         ENABLED (unknown -> runs as optional)
+#   High cost             cost: high - large output / CPU on the device
+#   Sensitive             sensitive: true - stored only as the configuration
+#                         backup, never shown in reports
+# Equivalent spellings ("show interface status" / "show interfaces status",
+# "show interface link" / "show interfaces link") are executed once per cycle by
+# the command registry; both stay listed so the plan records who asked for them.
+name: enterprise
+description: Enterprise maintenance window (Catalyst focus) - inventory, L1/L2/L3,
+  neighbors, security, PoE, health and configuration backup
+backup: true
+features:
+- platform
+- interface
+optional_features:
+- interface_detail
+- interface_counters
+- interface_status
+- switchport
+- trunk
+- transceiver
+- vlan
+- stp
+- etherchannel
+- mac_table
+- arp
+- routing
+- bgp
+- ospf
+- eigrp
+- hsrp
+- vrrp
+- cdp
+- lldp
+- inventory
+- stack
+- environment
+- ntp
+- poe
+- port_security
+- auth_sessions
+- dhcp_snooping
+- dhcp_snooping_bindings
+- dai
+- device_tracking
+commands:
+  iosxe: &catalyst
+  # --- the 43 commands requested for the enterprise profile ---------------------
+  - show clock
+  - show version
+  - show inventory
+  - {command: show switch, requires: [stackwise]}
+  - {command: show module, requires: [modular_hardware]}
+  - {command: show environment all, optional: true}
+  - {command: show license summary, optional: true}
+  - {command: show interfaces, cost: high}
+  - show interfaces description
+  - {command: show interfaces counters, optional: true}
+  - {command: show interfaces counters errors, optional: true}
+  - show interface status
+  - {command: show interfaces switchport, cost: high}
+  - show ip interface brief
+  - show vlan brief
+  - {command: show spanning-tree summary, requires: [stp]}
+  - {command: show spanning-tree root, requires: [stp]}
+  - show interfaces trunk
+  - {command: show interfaces link, optional: true}
+  - {command: show interfaces transceiver detail, optional: true, cost: high}
+  - {command: show interface link, optional: true}
+  - {command: show mac address-table, cost: high}
+  - show mac address-table count
+  - show ip arp
+  - {command: show ip arp inspection interfaces, optional: true}
+  - {command: show ip route, cost: high}
+  - show ip route summary
+  - show ip protocols
+  - {command: show ip bgp summary, requires: [bgp]}
+  - show cdp neighbors
+  - show cdp neighbors detail
+  - {command: show lldp neighbors, optional: true}
+  - {command: show lldp neighbors detail, optional: true}
+  - {command: show etherchannel summary, requires: [etherchannel]}
+  - {command: show port-security, optional: true}
+  - {command: show power inline, requires: [poe]}
+  - {command: show authentication sessions, optional: true}
+  - {command: show ip dhcp snooping, optional: true}
+  - {command: show ip dhcp snooping binding, optional: true}
+  - {command: show device-tracking database, optional: true}
+  - show processes cpu sorted
+  - show processes memory sorted
+  - {command: show running-config, sensitive: true, cost: high}
+  # --- evaluated additions: run only when the capability applies ----------------
+  - {command: show spanning-tree detail, requires: [stp], cost: high, optional: true}
+  - {command: show spanning-tree inconsistentports, requires: [stp], optional: true}
+  - {command: show lacp neighbor, requires: [lacp], optional: true}
+  - {command: show lacp internal, requires: [lacp], optional: true}
+  - {command: show ip ospf neighbor, requires: [ospf]}
+  - {command: show ip ospf interface brief, requires: [ospf]}
+  - {command: show ip eigrp neighbors, requires: [eigrp]}
+  - {command: show standby brief, requires: [hsrp]}
+  - {command: show vrrp brief, requires: [vrrp]}
+  - {command: show vrf, optional: true}
+  - {command: show ntp status, optional: true}
+  - {command: show ntp associations, optional: true}
+  - {command: show redundancy, optional: true}
+  - {command: show switch stack-ports summary, requires: [stackwise]}
+  - {command: show logging, cost: high, optional: true}
+  ios: *catalyst
+  nxos:
+  - show clock
+  - show version
+  - show inventory
+  - {command: show module, requires: [modular_hardware]}
+  - {command: show environment, optional: true}
+  - {command: show interface, cost: high}
+  - show interface description
+  - show interface status
+  - show ip interface brief vrf all
+  - show vlan brief
+  - {command: show spanning-tree summary, requires: [stp]}
+  - {command: show spanning-tree root, requires: [stp]}
+  - show interface trunk
+  - {command: show mac address-table, cost: high}
+  - show ip arp vrf all
+  - {command: show ip route vrf all, cost: high}
+  - {command: show bgp vrf all all summary, requires: [bgp]}
+  - {command: show ip ospf neighbors vrf all, requires: [ospf]}
+  - show cdp neighbors
+  - show cdp neighbors detail
+  - {command: show lldp neighbors, optional: true}
+  - {command: show port-channel summary, requires: [etherchannel]}
+  - {command: show vpc brief, requires: [vpc]}
+  - show system resources
+  - {command: show ntp peer-status, optional: true}
+  - {command: show running-config, sensitive: true, cost: high}
+  eos:
+  - show clock
+  - show version
+  - show inventory
+  - {command: show environment all, optional: true}
+  - {command: show interfaces, cost: high}
+  - show interfaces description
+  - show interfaces status
+  - show ip interface brief
+  - show vlan
+  - {command: show spanning-tree, requires: [stp]}
+  - show interfaces trunk
+  - {command: show mac address-table, cost: high}
+  - show ip arp
+  - {command: show ip route, cost: high}
+  - {command: show ip bgp summary, requires: [bgp]}
+  - {command: show ip ospf neighbor, requires: [ospf]}
+  - show lldp neighbors
+  - {command: show port-channel summary, requires: [etherchannel]}
+  - {command: show mlag, requires: [mlag]}
+  - {command: show ntp status, optional: true}
+  - {command: show running-config, sensitive: true, cost: high}

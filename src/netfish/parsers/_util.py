@@ -84,7 +84,8 @@ def state_ok(text: str | None) -> bool | None:
     t = text.strip().lower()
     good = ("ok", "good", "green", "normal", "pass", "active", "on", "up", "running")
     bad = ("fail", "faulty", "fault", "bad", "not ok", "red", "critical", "shutdown",
-           "alarm", "down", "error", "major", "minor", "warning", "yellow", "amber")
+           "alarm", "down", "error", "major", "minor", "warning", "yellow", "amber",
+           "no input", "not responding", "power lost")
     if any(t == g or t.startswith(g + " ") for g in good):
         return True
     if any(b in t for b in bad):

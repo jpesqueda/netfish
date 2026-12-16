@@ -1,0 +1,79 @@
+{
+  "interfaces": {
+    "Te1/1/1": {
+      "temperature_c": {
+        "value": 31.2,
+        "high_alarm": 75.0,
+        "high_warning": 70.0,
+        "low_warning": 0.0,
+        "low_alarm": -5.0
+      },
+      "voltage_v": {
+        "value": 3.28,
+        "high_alarm": 3.63,
+        "high_warning": 3.46,
+        "low_warning": 3.13,
+        "low_alarm": 2.97
+      },
+      "current_ma": {
+        "value": 33.1,
+        "high_alarm": 70.0,
+        "high_warning": 68.0,
+        "low_warning": 2.0,
+        "low_alarm": 1.0
+      },
+      "tx_power_dbm": {
+        "value": -2.1,
+        "high_alarm": 3.5,
+        "high_warning": 0.5,
+        "low_warning": -8.2,
+        "low_alarm": -12.2
+      },
+      "rx_power_dbm": {
+        "value": -3.0,
+        "high_alarm": 3.5,
+        "high_warning": 0.5,
+        "low_warning": -14.4,
+        "low_alarm": -18.4
+      }
+    },
+    "Te2/1/1": {
+      "temperature_c": {
+        "value": 32.0,
+        "high_alarm": 75.0,
+        "high_warning": 70.0,
+        "low_warning": 0.0,
+        "low_alarm": -5.0
+      },
+      "voltage_v": {
+        "value": 3.29,
+        "high_alarm": 3.63,
+        "high_warning": 3.46,
+        "low_warning": 3.13,
+        "low_alarm": 2.97
+      },
+      "current_ma": {
+        "value": 34.0,
+        "high_alarm": 70.0,
+        "high_warning": 68.0,
+        "low_warning": 2.0,
+        "low_alarm": 1.0
+      },
+      "tx_power_dbm": {
+        "value": -2.4,
+        "high_alarm": 3.5,
+        "high_warning": 0.5,
+        "low_warning": -8.2,
+        "low_alarm": -12.2
+      },
+      "rx_power_dbm": {
+        "value": -9.1,
+        "high_alarm": 3.5,
+        "high_warning": 0.5,
+        "low_warning": -8.2,
+        "low_alarm": -18.4,
+        "flag": "low_warning"
+      }
+    }
+  }
+}

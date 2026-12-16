@@ -1,0 +1,26 @@
+{
+  "as": {
+    "100": {
+      "neighbors": {
+        "10.0.0.2": {
+          "interface": "Po1",
+          "hold": 12,
+          "uptime": "12w3d",
+          "srtt_ms": 1,
+          "rto_ms": 100,
+          "q_count": 0,
+          "seq": 4512
+        },
+        "10.0.0.1": {
+          "interface": "Po1",
+          "hold": 13,
+          "uptime": "12w3d",
+          "srtt_ms": 2,
+          "rto_ms": 100,
+          "q_count": 0,
+          "seq": 6621
+        }
+      }
+    }
+  }
+}

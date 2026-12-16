@@ -219,6 +219,10 @@ def _assurance_args(p: argparse.ArgumentParser) -> None:
                         "integrity errors into PASS")
     g.add_argument("--force-reason", metavar="TEXT",
                    help="Why --force was needed (stored with the comparison)")
+    g.add_argument("--assurance-policy", type=Path, metavar="YAML",
+                   help="0.3.1 assurance policy: expected identity/hardware changes, "
+                        "reload expectation, semantic and counter thresholds "
+                        "(docs/semantic-comparison.md)")
 
 
 def _collection_args(p: argparse.ArgumentParser) -> None:
@@ -301,7 +305,24 @@ def _non_negative(value: str) -> int:
 # --------------------------------------------------------------------------- #
 # Dispatch
 # --------------------------------------------------------------------------- #
+#: CLI-run state shared by the activity commands (the loaded assurance policy)
+_STATE: dict[str, Any] = {}
+
+
+def _load_policy(args: argparse.Namespace) -> Any:
+    path = getattr(args, "assurance_policy", None)
+    if not path:
+        return None
+    from .semantic import AssurancePolicy, PolicyError
+
+    try:
+        return AssurancePolicy.load(path)
+    except PolicyError as exc:
+        raise TestbedError(f"--assurance-policy: {exc}") from exc
+
+
 def dispatch(args: argparse.Namespace) -> int:
+    _STATE["policy"] = _load_policy(args)  # invalid policy -> error before connecting
     if args.cmd == "compare":
         return _compare(args)
     if args.cmd == "validate":
@@ -373,7 +394,8 @@ def _run_validation(post_dir: Path, pre_dir: Path | None, rules: Any, expected: 
         pre = Snapshot.load(pre_dir, verify=verify,
                             strict_integrity=strict_int) if pre_dir else None
         comparison = compare(pre, post, policy="activity", force=bool(opts.get("force")),
-                             force_reason=opts.get("force_reason")) if pre else None
+                             force_reason=opts.get("force_reason"),
+                             assurance_policy=_STATE.get("policy")) if pre else None
         report = validate(post, pre=pre, rules=rules, expected=expected, strict=strict,
                           comparison=comparison, min_coverage=opts.get("min_coverage"))
         for r in report.results:
@@ -710,7 +732,8 @@ def _write_report(post_dir: Path, pre_dir: Path | None, activity: Any, formats: 
     pre = Snapshot.load(pre_dir, verify=verify,
                         strict_integrity=strict_integrity) if pre_dir else None
     comparison = compare(pre, post, policy="activity", force=force,
-                         force_reason=force_reason) if pre is not None else None
+                         force_reason=force_reason,
+                         assurance_policy=_STATE.get("policy")) if pre is not None else None
     validation = _find_validation(validation_path, activity, post.snapshot_id)
     report = build_report(post, pre=pre, comparison=comparison, validation=validation,
                           post_path=post_dir, pre_path=pre_dir, title=title,
@@ -844,8 +867,9 @@ def _run_compare(pre: Path, post: Path, activity: Any, *, exclude: list[str], ve
             log.warning("comparison forced: %s", force_reason or "no reason given")
         report = compare(pre, post, exclude=exclude, verify=verify, policy=policy,
                          strict_integrity=strict_integrity, force=force,
-                         force_reason=force_reason)
-        log.info("comparison status=%s issues=%d", report.status.value, len(report.issues))
+                         force_reason=force_reason, assurance_policy=_STATE.get("policy"))
+        log.info("comparison status=%s issues=%d assurance=%s", report.status.value,
+                 len(report.issues), report.assurance_status)
     _banner("NETFISH PRE/POST COMPARISON")
     _kv([("PRE", pre), ("POST", post)])
     print()

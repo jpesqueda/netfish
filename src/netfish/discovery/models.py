@@ -8,6 +8,25 @@ from enum import Enum
 from typing import Any
 
 
+class Confidence(str, Enum):
+    """How much the discovered platform can be trusted (0.3.1).
+
+    HIGH     the device's own identification output confirmed the platform
+    MEDIUM   given by the user/inventory or reused from the cache, not contradicted
+             but not re-verified in this run
+    LOW      SSHDetect pattern match only (no identification output confirmed it)
+    UNKNOWN  not identified (errors, ambiguous output)
+    """
+
+    HIGH = "HIGH"
+    MEDIUM = "MEDIUM"
+    LOW = "LOW"
+    UNKNOWN = "UNKNOWN"
+
+    def __str__(self) -> str:
+        return self.value
+
+
 class DiscoveryStatus(str, Enum):
     #: platform identified and verified with the device's own output
     SUCCESS = "SUCCESS"
@@ -38,7 +57,7 @@ def now() -> str:
 IDENTITY_FIELDS = (
     "hostname", "management_ip", "port", "fqdn", "vendor", "platform", "os_name",
     "model", "family", "software_version", "serial_number", "system_image", "uptime",
-    "chassis", "stack_members", "virtual", "role", "connection_backend",
+    "chassis", "stack_members", "stack_serials", "virtual", "role", "connection_backend",
     "connection_driver",
 )
 
@@ -62,6 +81,8 @@ class DeviceIdentity:
     uptime: str | None = None
     chassis: str | None = None
     stack_members: int | None = None
+    #: 0.3.1: stack member number -> serial number (Catalyst StackWise), when printed
+    stack_serials: dict[str, str] | None = None
     #: True/False only with evidence (virtual model names); None when unknown
     virtual: bool | None = None
     #: inferred role, only with evidence; None otherwise
@@ -113,15 +134,30 @@ class DiscoveryResult:
     capabilities: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: command -> raw output collected while discovering (evidence)
     raw: dict[str, str] = field(default_factory=dict)
+    #: 0.3.1: the platform was confirmed by the device's identification output
+    verified: bool = False
 
     @property
     def ok(self) -> bool:
         return self.status.ok and self.platform is not None
 
+    @property
+    def confidence(self) -> Confidence:
+        if not self.ok:
+            return Confidence.UNKNOWN
+        if self.verified:
+            return Confidence.HIGH
+        if self.status in (DiscoveryStatus.PROVIDED, DiscoveryStatus.CACHED):
+            return Confidence.MEDIUM
+        if self.status is DiscoveryStatus.UNVERIFIED:
+            return Confidence.LOW
+        return Confidence.UNKNOWN
+
     def summary(self) -> dict[str, Any]:
         """Discovery metadata stored in snapshots (no raw output)."""
         return {"method": self.method, "status": self.status.value, "driver": self.driver,
                 "platform": self.platform, "match_score": self.score,
+                "confidence": self.confidence.value, "verified": self.verified,
                 "alternatives": dict(self.alternatives), "evidence": list(self.evidence),
                 "warnings": list(self.warnings), "error": self.error,
                 "duration": round(self.duration, 3), "timestamp": self.timestamp}
@@ -133,4 +169,4 @@ class DiscoveryResult:
                 "capabilities": dict(self.capabilities)}
 
 
-__all__ = ["IDENTITY_FIELDS", "DeviceIdentity", "DiscoveryResult", "DiscoveryStatus", "now"]
+__all__ = ["IDENTITY_FIELDS", "Confidence", "DeviceIdentity", "DiscoveryResult", "DiscoveryStatus", "now"]

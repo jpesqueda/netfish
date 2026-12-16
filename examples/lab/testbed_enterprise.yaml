@@ -1,0 +1,19 @@
+# Offline enterprise lab: a synthetic Catalyst 9300 stack answering with recorded
+# outputs (examples/lab/mocks/ACC-SW1, written by hand - not a real capture).
+#   netfish pre  -t examples/lab/testbed_enterprise.yaml --profile enterprise --dry-run
+#   netfish pre  -t examples/lab/testbed_enterprise.yaml --profile enterprise -o pre
+#   netfish post -t examples/lab/testbed_enterprise_after.yaml --pre pre -o post
+testbed:
+  name: lab-enterprise
+
+devices:
+  ACC-SW1:
+    os: iosxe
+    type: switch
+    platform: cat9k
+    connections:
+      cli:
+        protocol: mock
+        ip: 192.0.2.21
+        settings:
+          outputs_dir: mocks/ACC-SW1

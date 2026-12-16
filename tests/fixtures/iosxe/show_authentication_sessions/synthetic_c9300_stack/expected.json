@@ -1,0 +1,23 @@
+{
+  "sessions": {
+    "Gi1/0/3|0011.2233.4455": {
+      "interface": "Gi1/0/3",
+      "mac": "0011.2233.4455",
+      "method": "mab",
+      "domain": "VOICE",
+      "status": "Auth",
+      "authorized": true,
+      "session_id": "0A0A0A02000000123456ABCD"
+    },
+    "Gi1/0/3|0050.5612.3456": {
+      "interface": "Gi1/0/3",
+      "mac": "0050.5612.3456",
+      "method": "dot1x",
+      "domain": "DATA",
+      "status": "Auth",
+      "authorized": true,
+      "session_id": "0A0A0A02000000133456ABCD"
+    }
+  },
+  "count": 2
+}

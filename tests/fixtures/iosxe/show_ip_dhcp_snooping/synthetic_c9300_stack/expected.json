@@ -1,0 +1,23 @@
+{
+  "enabled": true,
+  "gleaning": false,
+  "configured_vlans": "10,20",
+  "operational_vlans": "10,20",
+  "option82": true,
+  "verify_mac": true,
+  "configured_vlans_list": [
+    10,
+    20
+  ],
+  "operational_vlans_list": [
+    10,
+    20
+  ],
+  "interfaces": {
+    "Port-channel1": {
+      "trusted": true,
+      "allow_option": true,
+      "rate_limit": "unlimited"
+    }
+  }
+}

@@ -15,7 +15,7 @@ from .engine import DiscoveryEngine, default_session_factory
 from .export import device_names, inventory_csv, testbed_yaml, write_discovery
 from .fingerprint import fingerprint
 from .identity import build_identity
-from .models import DeviceIdentity, DiscoveryResult, DiscoveryStatus
+from .models import Confidence, DeviceIdentity, DiscoveryResult, DiscoveryStatus
 from .platforms import DRIVER_TO_PLATFORM, PLATFORMS, platform_for_driver
 from .providers import Credentials, Target
 
@@ -27,6 +27,7 @@ __all__ = [
     "DiscoveryCache",
     "DiscoveryEngine",
     "DiscoveryResult",
+    "Confidence",
     "DiscoveryStatus",
     "Target",
     "build_identity",

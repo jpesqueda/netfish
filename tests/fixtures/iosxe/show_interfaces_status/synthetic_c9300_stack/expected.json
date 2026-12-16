@@ -1,0 +1,60 @@
+{
+  "interfaces": {
+    "Gi0/0": {
+      "name": "OOB-MGMT",
+      "status": "connected",
+      "vlan": "routed",
+      "duplex": "a-full",
+      "speed": "a-1000",
+      "type": "10/100/1000BaseTX"
+    },
+    "Gi1/0/1": {
+      "name": "USER-PC-101",
+      "status": "connected",
+      "vlan": "10",
+      "duplex": "a-full",
+      "speed": "a-1000",
+      "type": "10/100/1000BaseTX"
+    },
+    "Gi1/0/2": {
+      "name": "SPARE",
+      "status": "notconnect",
+      "vlan": "10",
+      "duplex": "auto",
+      "speed": "auto",
+      "type": "10/100/1000BaseTX"
+    },
+    "Gi1/0/3": {
+      "name": "PHONE-AP-103",
+      "status": "connected",
+      "vlan": "10",
+      "duplex": "a-full",
+      "speed": "a-1000",
+      "type": "10/100/1000BaseTX"
+    },
+    "Te1/1/1": {
+      "name": "UPLINK-DIST1-Te1/0",
+      "status": "connected",
+      "vlan": "trunk",
+      "duplex": "full",
+      "speed": "10G",
+      "type": "SFP-10GBase-LR"
+    },
+    "Te2/1/1": {
+      "name": "UPLINK-DIST2-Te1/0",
+      "status": "connected",
+      "vlan": "trunk",
+      "duplex": "full",
+      "speed": "10G",
+      "type": "SFP-10GBase-LR"
+    },
+    "Po1": {
+      "name": "UPLINK-DIST",
+      "status": "connected",
+      "vlan": "trunk",
+      "duplex": "full",
+      "speed": "10G",
+      "type": "N/A"
+    }
+  }
+}

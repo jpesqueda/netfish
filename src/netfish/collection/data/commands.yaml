@@ -26,9 +26,9 @@
 - {id: system.clock, command: show clock, platforms: [ios, iosxe, nxos, eos], cost: low,
    output: text}
 - {id: platform.version, command: show version, platforms: [ios, iosxe, nxos, eos, iosxr, asa,
-   junos], cost: low, output: blocks, learn: [device_identity]}
+   junos], cost: low, output: blocks, learn: [platform]}
 - {id: hardware.inventory, command: show inventory, platforms: [ios, iosxe, nxos, eos, iosxr],
-   cost: low, output: blocks, learn: [device_identity]}
+   cost: low, output: blocks, learn: [platform]}
 - {id: hardware.stack, command: show switch, platforms: [iosxe], requires: [stackwise],
    cost: low, output: table}
 - {id: hardware.stack_ports, command: show switch stack-ports summary, platforms: [iosxe],

@@ -67,6 +67,8 @@ class CompatibilityReport:
     problems: list[CompatibilityProblem] = field(default_factory=list)
     forced: bool = False
     force_reason: str | None = None
+    #: 0.3.1: device -> identity verification (see netfish.assurance.identity)
+    identities: dict[str, Any] = field(default_factory=dict)
 
     @property
     def blocking(self) -> list[CompatibilityProblem]:
@@ -102,7 +104,8 @@ class CompatibilityReport:
     def to_dict(self) -> dict[str, Any]:
         return {"policy": self.policy, "ok": self.ok, "forced": self.forced,
                 "force_reason": self.force_reason,
-                "problems": [p.to_dict() for p in self.problems]}
+                "problems": [p.to_dict() for p in self.problems],
+                "identities": {d: c.to_dict() for d, c in self.identities.items()}}
 
 
 _RULES: dict[str, dict[str, Severity | None]] = {
@@ -112,10 +115,16 @@ _RULES: dict[str, dict[str, Severity | None]] = {
     "different_profile":   {"activity": "block", "golden": "warn", "drift": "warn"},
     "platform_changed":    {"activity": "block", "golden": "block", "drift": "warn"},
     "identity_changed":    {"activity": "block", "golden": "warn", "drift": "warn"},
+    "identity_change_accepted": {"activity": "warn", "golden": "warn", "drift": "warn"},
+    "identity_attribute_changed": {"activity": "warn", "golden": "warn", "drift": "warn"},
     "different_scope":     {"activity": "warn", "golden": "warn", "drift": "warn"},
     "different_schema":    {"activity": "warn", "golden": "warn", "drift": "warn"},
     "different_version":   {"activity": "warn", "golden": "warn", "drift": "warn"},
 }
+
+
+_MISMATCH = frozenset({"stack_member_changed", "hardware_replaced", "model_changed",
+                       "platform_changed", "vendor_changed", "other_device"})
 
 
 def _when(value: str | None) -> datetime | None:
@@ -138,8 +147,8 @@ def device_identity(snap: Snapshot, device: str) -> str | None:
 
 
 def check_compatibility(pre: Snapshot, post: Snapshot, *, policy: Policy = "activity",
-                        force: bool = False, force_reason: str | None = None
-                        ) -> CompatibilityReport:
+                        force: bool = False, force_reason: str | None = None,
+                        identity_policy: Any = None) -> CompatibilityReport:
     """Problems that make ``pre`` and ``post`` unsuitable for comparison."""
     if policy not in POLICIES:
         raise ValueError(f"unknown compatibility policy {policy!r}; use {', '.join(POLICIES)}")
@@ -184,10 +193,22 @@ def check_compatibility(pre: Snapshot, post: Snapshot, *, policy: Policy = "acti
         if rb[dev].os and ra[dev].os and rb[dev].os != ra[dev].os:
             add("platform_changed",
                 f"{dev}: platform changed from {rb[dev].os!r} to {ra[dev].os!r}")
-        a, b = device_identity(pre, dev), device_identity(post, dev)
-        if a and b and a != b:
-            add("identity_changed", f"{dev}: device identity changed (serial {a} -> {b}); "
-                                    "hardware replaced or wrong device")
+    from .identity import verify_snapshots
+
+    report.identities = verify_snapshots(pre, post, policy=identity_policy,
+                                         devices=sorted(set(rb) & set(ra)))
+    for dev, check in report.identities.items():
+        mism = [f for f in check.findings if f.code in _MISMATCH]
+        if check.blocking:
+            add("identity_changed", f"{dev}: device identity MISMATCH - "
+                + "; ".join(f.message for f in mism) + " (hardware replaced or wrong device;"
+                " declare expected hardware changes in the assurance policy)")
+        elif mism:
+            add("identity_change_accepted", f"{dev}: identity changed as allowed by the "
+                "policy (not verified): " + "; ".join(f.message for f in mism))
+        for f in check.findings:
+            if f.code in ("hostname_changed", "management_ip_changed"):
+                add("identity_attribute_changed", f"{dev}: {f.message}")
     return report
 
 

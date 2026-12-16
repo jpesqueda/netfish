@@ -794,6 +794,13 @@ def take_snapshot(
                 snap.discovery[dev.name] = dict(dev.discovery)
             if dev.identity:
                 snap.identities[dev.name] = dict(dev.identity)
+            else:
+                # 0.3.1: keep the management address even without discovery, so PRE
+                # and POST identities can be compared (no credentials are stored)
+                ip = _management_ip(dev)
+                if ip:
+                    snap.identities[dev.name] = {"management_ip": ip, "platform": dev.os,
+                                                 "provenance": {"management_ip": "testbed"}}
         if progress is not None:
             progress.event("device_start", device=dev.name)
         backup_cmd = BACKUP_COMMANDS.get(dev.os) if do_backup else None
@@ -1018,6 +1025,19 @@ def _parse_commands(ctx: Any, rec: DeviceCapture, cmd_data: Mapping[str, str],
         parsing[cmd] = outcome.to_dict()
         if outcome.status.has_data and outcome.data is not None:
             parsed[cmd] = outcome.data
+
+
+def _management_ip(dev: Any) -> str | None:
+    try:
+        conns = dict(getattr(dev, "connections", None) or {})
+        for name in ("cli", "default", "ssh", *conns):
+            conn = conns.get(name)
+            ip = getattr(conn, "ip", None) or getattr(conn, "host", None)
+            if ip:
+                return str(ip)
+    except Exception:
+        return None
+    return None
 
 
 def _evidence_of(ctx: Any) -> dict[str, dict[str, Any]]:
@@ -1283,6 +1303,8 @@ class ComparisonReport:
     post: dict[str, Any] = field(default_factory=dict)
     #: result of the compatibility policy (None when no policy was applied)
     compatibility: dict[str, Any] | None = None
+    #: 0.3.1 semantic comparison (:class:`netfish.semantic.SemanticReport`)
+    semantic: Any = None
 
     def __bool__(self) -> bool:
         """True when at least one change was found (0.1.x semantics)."""
@@ -1310,13 +1332,26 @@ class ComparisonReport:
         return ResultStatus.CHANGE if self else ResultStatus.PASS
 
     @property
+    def assurance_status(self) -> str | None:
+        """0.3.1 semantic result: PASS, CHANGE, WARNING, FAIL, UNVERIFIED, NOT_APPLICABLE."""
+        return self.semantic.status.value if self.semantic is not None else None
+
+    @property
     def exit_code(self) -> ExitCode:
-        return {
+        code = {
             ResultStatus.PASS: ExitCode.OK,
             ResultStatus.CHANGE: ExitCode.FAILED,
             ResultStatus.PARTIAL: ExitCode.INCOMPLETE,
             ResultStatus.ERROR: ExitCode.COLLECTION_FAILED,
         }[self.status]
+        # 0.3.1: a plain-diff PASS can hide degradation the diff ignores (counters,
+        # reloads, optics); the semantic result may only make the exit code stricter.
+        if code is ExitCode.OK and self.semantic is not None:
+            if self.assurance_status == "FAIL":
+                return ExitCode.FAILED
+            if self.assurance_status == "UNVERIFIED":
+                return ExitCode.INCOMPLETE
+        return code
 
     def __str__(self) -> str:
         lines: list[str] = []
@@ -1338,9 +1373,15 @@ class ComparisonReport:
             lines.extend(f"  ! {i}" for i in self.issues)
         for w in self.warnings:
             lines.append(f"warning: {w}")
+        if self.semantic is not None:
+            lines.append("")
+            lines.append("Semantic comparison:")
+            lines.extend("  " + ln for ln in self.semantic.lines())
         lines.append("")
         lines.append(f"Overall status: {self.status.value} "
                      f"({self.compared} compared, {len(self.issues)} issue(s))")
+        if self.semantic is not None:
+            lines.append(f"Assurance status: {self.assurance_status}")
         return "\n".join(lines)
 
     def to_dict(self) -> dict[str, Any]:
@@ -1362,6 +1403,8 @@ class ComparisonReport:
                 for dev, cmds in self.command_diffs.items()
             },
             "config": {dev: d.to_dict() for dev, d in self.config_diffs.items()},
+            "assurance_status": self.assurance_status,
+            "semantic": self.semantic.to_dict() if self.semantic is not None else None,
         }
 
 
@@ -1416,6 +1459,8 @@ def compare(
     policy: str | None = None,
     force: bool = False,
     force_reason: str | None = None,
+    assurance_policy: Any = None,
+    semantic: bool = True,
 ) -> ComparisonReport:
     """Compare two snapshots (objects or directories).
 
@@ -1432,6 +1477,11 @@ def compare(
     blocks, unless ``force`` (recorded with ``force_reason``). Without a
     policy the same checks only produce warnings (0.2 behaviour). Comparing a
     snapshot with itself is never a ``PASS``.
+
+    0.3.1: ``semantic`` (default) also runs the semantic comparison and the
+    counter delta engine (:mod:`netfish.semantic`) with ``assurance_policy``
+    (an :class:`~netfish.semantic.AssurancePolicy`); the result is
+    :attr:`ComparisonReport.semantic` / ``assurance_status``.
     """
     from .assurance.compat import check_compatibility
 
@@ -1442,8 +1492,9 @@ def compare(
     extra = list(exclude)
     report = ComparisonReport(pre=b.metadata(), post=a.metadata())
     if policy is not None:
-        compat = check_compatibility(b, a, policy=policy,  # type: ignore[arg-type]
-                                     force=force, force_reason=force_reason)
+        compat = check_compatibility(
+            b, a, policy=policy, force=force, force_reason=force_reason,  # type: ignore[arg-type]
+            identity_policy=assurance_policy.identity if assurance_policy else None)
         compat.raise_if_blocked()
         report.compatibility = compat.to_dict()
         report.warnings.extend(compat.warnings())
@@ -1479,6 +1530,9 @@ def compare(
             continue
         for feat in sorted(set(pb.features) | set(pa.features)):
             ib, ia = pb.features.get(feat), pa.features.get(feat)
+            auto = (ib is not None and ib.auto) or (ia is not None and ia.auto)
+            if auto and not (ib is not None and ia is not None and ib.ok and ia.ok):
+                continue  # 0.3.1 auto-learned model: judged by the semantic engine only
             if ib is not None and ia is not None and ib.ok and ia.ok:
                 ex = [*b.excludes.get(feat, []), *a.excludes.get(feat, []), *extra]
                 report.diffs.setdefault(dev, {})[feat] = diff(
@@ -1509,4 +1563,10 @@ def compare(
         report.issues.append(ComparisonIssue(
             "*", "snapshot", "*", "both", CaptureStatus.MISSING_DATA,
             "the snapshots contain no data to compare"))
+    if semantic:
+        from .semantic import semantic_compare
+
+        report.semantic = semantic_compare(
+            b, a, policy=assurance_policy, legacy=report,
+            identities=(report.compatibility or {}).get("identities") if policy else None)
     return report

@@ -36,6 +36,9 @@ class VersionInfo(BaseModel):
     rtr_type: str | None = None
     curr_config_register: str | None = None
     router_operating_mode: str | None = None
+    # Catalyst stacks / multi-member systems (0.3.1). Keys follow Genie's
+    # ``switch_num`` where they exist; only present when the table is printed.
+    switch_num: dict[str, dict[str, Any]] | None = None
 
 
 class ShowVersionSchema(BaseModel):
@@ -64,13 +67,45 @@ class ShowVersion(BaseParser):
     _SN = re.compile(r"^Processor board ID\s+(?P<sn>\S+)")
     _CONFREG = re.compile(r"^Configuration register is\s+(?P<reg>\S+)")
     _MODE = re.compile(r"^Router operating mode:\s+(?P<mode>.+)$")
+    _SW_ROW = re.compile(r"^(?P<cur>\*)?\s*(?P<num>\d+)\s+(?P<ports>\d+)\s+(?P<model>\S+)\s+"
+                         r"(?P<ver>\S+)\s+(?P<image>\S+)\s+(?P<mode>\S+)\s*$")
+    _SW_SECTION = re.compile(r"^Switch\s+0*(?P<num>\d+)\s*$")
+    _KV = re.compile(r"^(?P<k>[A-Za-z][A-Za-z ]+?)\s*:\s+(?P<v>\S.*?)\s*$")
+    _KV_KEYS = {"system serial number": "system_sn", "model number": "model_num",
+                "base ethernet mac address": "mac_address", "switch uptime": "uptime",
+                "motherboard serial number": "mb_sn",
+                "last reload reason": "last_reload_reason"}
 
     def cli(self, output: str, **kwargs: Any) -> dict[str, Any]:
         v: dict[str, Any] = {}
+        members: dict[str, dict[str, Any]] = {}
+        top: dict[str, str] = {}             # key: value lines before any "Switch NN"
+        section: str | None = None           # member whose "key : value" block follows
+        in_table = False
         for raw in output.splitlines():
             line = raw.strip()
             if not line:
                 continue
+            if line.startswith("Switch") and "Ports" in line and "Model" in line:
+                in_table = True
+                continue
+            if in_table and (m := self._SW_ROW.match(raw)):
+                members[m.group("num")] = {
+                    "active": bool(m.group("cur")), "ports": int(m.group("ports")),
+                    "model": m.group("model"), "sw_ver": m.group("ver"),
+                    "sw_image": m.group("image"), "mode": m.group("mode")}
+                continue
+            if m := self._SW_SECTION.match(line):
+                section, in_table = m.group("num"), False
+                continue
+            if (m := self._KV.match(line)) and m.group("k").lower() in self._KV_KEYS:
+                key = self._KV_KEYS[m.group("k").lower()]
+                if section is None:
+                    top.setdefault(key, m.group("v"))
+                else:
+                    members.setdefault(section, {})[key] = m.group("v")
+                if key != "last_reload_reason" or section is not None:
+                    continue
             if m := self._XE.match(line):
                 v["os"] = "IOS-XE"
                 v["xe_version"] = m.group("v")
@@ -102,6 +137,14 @@ class ShowVersion(BaseParser):
         if "version" not in v:
             return {}
         v["version_short"] = ".".join(v["version"].split(".")[:2])
+        if members:
+            # The unlabelled block at the top describes the member we are attached to
+            # (the one marked "*" in the table); never guess when none is marked.
+            current = next((n for n, d in members.items() if d.get("active")), None)
+            if current is not None:
+                for key, value in top.items():
+                    members[current].setdefault(key, value)
+            v["switch_num"] = members
         chassis = v.get("chassis", "")
         if chassis:
             v["rtr_type"] = chassis.split("-")[0] if "-" in chassis else chassis
