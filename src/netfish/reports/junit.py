@@ -45,6 +45,21 @@ def _cases(report: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
                 {"name": f"{i.get('name')}: collected", "status": i.get("status"),
                  "message": i.get("text") or i.get("message", ""),
                  "classname": f"{i.get('device')}.collection", "error": True})
+    assurance = report.get("assurance") or {}
+    for f in assurance.get("features") or []:
+        st = str(f.get("status"))
+        if st == "NOT_APPLICABLE":
+            continue
+        msgs = [f"{x['status']} {x.get('object') or '-'}: {x.get('message')}"
+                for x in assurance.get("findings") or []
+                if x["device"] == f["device"] and x["feature"] == f["feature"]]
+        cases[f"assurance.{f['device']}"].append({
+            "name": f"{f['feature']}: semantic assurance",
+            # CHANGE is informational in the assurance suite; FAIL and UNVERIFIED are not
+            "status": {"PASS": "PASS", "CHANGE": "PASS", "WARNING": "WARNING",
+                       "UNVERIFIED": "PARTIAL", "FAIL": "FAIL"}.get(st, st),
+            "message": "\n".join(msgs) or (f.get("note") or st),
+            "classname": f"{f['device']}.assurance.{f['feature']}"})
     for d in report.get("devices") or []:
         if d.get("post_status") not in ("SUCCESS", None) and d["device"] not in cases:
             cases[d["device"]].append({"name": "collection", "status": "ERROR",

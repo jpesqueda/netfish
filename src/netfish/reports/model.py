@@ -140,6 +140,16 @@ def build_report(post: Snapshot, *, pre: Snapshot | None = None,
         statuses.append(R(validation["status"]))
     elif comparison is not None:
         statuses.append(comparison.status)
+    semantic = getattr(comparison, "semantic", None) if comparison is not None else None
+    sem_status = semantic.status.value if semantic is not None else None
+    # the semantic (assurance) result can only make the report stricter, like the exit
+    # code of ``netfish compare``: it applies when nothing else flagged the activity.
+    # A validation run (expected changes, rules) is the user's own judgment and keeps
+    # driving the status; the assurance section still shows every finding.
+    if validation is None and sem_status in ("FAIL", "UNVERIFIED", "WARNING") and \
+            R.worst(statuses) in (R.PASS, R.SKIP, R.WARNING):
+        statuses.append({"FAIL": R.FAIL, "UNVERIFIED": R.PARTIAL,
+                         "WARNING": R.WARNING}[sem_status])
     status = R.worst(statuses)
     exit_code = worst_exit(*(_EXIT[s] for s in statuses))
     if validation is not None:
@@ -152,6 +162,7 @@ def build_report(post: Snapshot, *, pre: Snapshot | None = None,
         "change_id": change_id,
         "status": status.value,
         "exit_code": int(exit_code),
+        "assurance_status": sem_status,
         "snapshots": {"pre": _snapshot_info(pre, pre_path),
                       "post": _snapshot_info(post, post_path)},
         "devices": _devices(pre, post),
@@ -171,6 +182,9 @@ def build_report(post: Snapshot, *, pre: Snapshot | None = None,
     }
     report["tree"] = _tree(pre, post, comparison, report)
     report["health"] = _health(post)
+    report["assurance"] = _assurance(semantic)
+    report["parser_coverage"] = _coverage(post)
+    report["collection"] = _collection(pre, post)
     report["summary"] = _summary(report)
     sanitizer = sanitizer_for(pre, post) if redaction == "sanitized" else None
     return _scrub(report, redaction, sanitizer)  # type: ignore[no-any-return]
@@ -345,6 +359,105 @@ def _tree(pre: Snapshot | None, post: Snapshot, comp: ComparisonReport | None,
             "collection_error": rec.error, "skipped": list(rec.skipped),
             "features": features, "commands": commands, "config": config})
     return tree
+
+
+#: report section of each semantic feature (enterprise HTML sections)
+SECTIONS = (
+    ("identity", "Device identity"), ("interfaces", "Interfaces"), ("stp", "STP"),
+    ("etherchannel", "EtherChannel"), ("vlan", "VLAN"), ("routing", "Routing"),
+    ("bgp", "BGP"), ("ospf", "OSPF"), ("cdp", "CDP"), ("lldp", "LLDP"),
+    ("hardware", "Hardware"), ("environment", "Environment"), ("security", "Security"),
+    ("counters", "Counter deltas"), ("system", "System"), ("other", "Other"))
+_SECTION_OF = {
+    "identity": "identity", "platform": "identity",
+    "interface": "interfaces", "interface_detail": "interfaces",
+    "interface_status": "interfaces", "switchport": "interfaces", "trunk": "interfaces",
+    "transceiver": "hardware", "inventory": "hardware", "stack": "hardware",
+    "stp": "stp", "etherchannel": "etherchannel", "vlan": "vlan", "mac_table": "vlan",
+    "routing": "routing", "arp": "routing", "eigrp": "routing", "hsrp": "routing",
+    "vrrp": "routing", "vrf": "routing", "bgp": "bgp", "ospf": "ospf", "cdp": "cdp",
+    "lldp": "lldp", "environment": "environment", "poe": "environment",
+    "port_security": "security", "auth_sessions": "security", "dhcp_snooping": "security",
+    "dhcp_snooping_bindings": "security", "dai": "security", "device_tracking": "security",
+    "interface_counters": "counters", "show interfaces counters errors": "counters",
+    "ntp": "system", "logging": "system",
+}
+#: severity of each semantic status (report filter)
+SEVERITY = {"FAIL": "critical", "UNVERIFIED": "major", "WARNING": "major", "CHANGE": "minor",
+            "PASS": "info", "NOT_APPLICABLE": "info"}
+
+
+def section_of(feature: str) -> str:
+    return _SECTION_OF.get(feature, "other")
+
+
+def _assurance(semantic: Any) -> dict[str, Any] | None:
+    """Semantic comparison (identity, rules, counter deltas) for the report."""
+    if semantic is None:
+        return None
+    data = semantic.to_dict()
+    data.pop("policy", None)
+    findings: list[dict[str, Any]] = []
+    features: list[dict[str, Any]] = []
+    for dev, d in sorted(data.get("devices", {}).items()):
+        for name, fr in sorted((d.get("features") or {}).items()):
+            sec = section_of(name)
+            features.append({"device": dev, "feature": name, "section": sec,
+                             "status": fr["status"], "method": fr.get("method"),
+                             "note": fr.get("note"),
+                             "findings": sum(1 for f in fr.get("findings") or []
+                                             if f["status"] not in ("PASS", "NOT_APPLICABLE"))})
+            for f in fr.get("findings") or []:
+                if f["status"] in ("PASS", "NOT_APPLICABLE"):
+                    continue
+                findings.append({**f, "device": dev, "feature": name, "section": sec,
+                                 "severity": SEVERITY.get(f["status"], "info"),
+                                 "pre": _text(f.get("pre")), "post": _text(f.get("post"))})
+    order = {"FAIL": 0, "UNVERIFIED": 1, "WARNING": 2, "CHANGE": 3}
+    findings.sort(key=lambda f: (order.get(f["status"], 9), f["device"], f["feature"]))
+    counters = [c | {"severity": SEVERITY.get(c.get("result") or "", "info")}
+                for d in data.get("devices", {}).values() for c in d.get("counters") or []]
+    return {"status": data.get("status"), "counts": data.get("counts"),
+            "devices": [{"device": dev, "status": d.get("status"),
+                         "identity": d.get("identity"), "reloaded": d.get("reloaded"),
+                         "elapsed": d.get("elapsed"),
+                         "counters_evaluated": d.get("counters_evaluated"),
+                         "counters_total": d.get("counters_total")}
+                        for dev, d in sorted(data.get("devices", {}).items())],
+            "features": features, "findings": findings, "counters": counters,
+            "unverified": [f for f in features if f["status"] == "UNVERIFIED"],
+            "sections": [{"id": k, "title": t} for k, t in SECTIONS]}
+
+
+def _coverage(post: Snapshot) -> dict[str, Any] | None:
+    from ..parsing.coverage import snapshot_coverage
+
+    try:
+        return snapshot_coverage(post)
+    except Exception as exc:  # informational
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
+def _collection(pre: Snapshot | None, post: Snapshot) -> dict[str, Any]:
+    """Plan counts, unsupported commands and command statuses (no RAW, no secrets)."""
+    out: dict[str, Any] = {}
+    for side, snap in (("pre", pre), ("post", post)):
+        if snap is None:
+            continue
+        unsupported = []
+        statuses: dict[str, int] = {}
+        for dev, items in (snap.evidence or {}).items():
+            for ev in items or []:
+                st = str(ev.get("status"))
+                statuses[st] = statuses.get(st, 0) + 1
+                if st in ("UNSUPPORTED", "NOT_APPLICABLE"):
+                    unsupported.append({"device": dev, "command": ev.get("requested"),
+                                        "status": st})
+        out[side] = {"plans": {dev: (p.get("counts") or {}) for dev, p in
+                               (snap.plans or {}).items()},
+                     "command_statuses": statuses, "unsupported": unsupported,
+                     "attempts": list(snap.attempts or [])}
+    return out
 
 
 def _health(post: Snapshot) -> dict[str, Any] | None:
