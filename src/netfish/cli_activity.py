@@ -635,8 +635,7 @@ def _print_plans(devices: list[Any], features: list[str], commands: list[str],
                  profile: Any, do_backup: bool) -> None:
     from .cli import _table
     from .collection.plan import build_plan
-    from .profiles import Profile
-    from .snapshot import BACKUP_COMMANDS
+    from .profiles import BACKUP_COMMANDS, Profile
 
     def decide(pc: Any) -> str | None:
         if pc.requires:
@@ -831,7 +830,7 @@ def _collect(args: argparse.Namespace) -> int:
                 backup_timeout=args.backup_timeout, progress=tracker,
                 auto_learn=not args.no_auto_learn, command_retries=args.command_retries,
                 registry=registry, collection_settings=settings, phase=phase,
-                on_device_done=lambda sn, name: ckpt.write(sn.device_slice(name)))
+                on_device_done=lambda sn, name: _checkpoint(ckpt, sn, name))
         for dev in devices:
             try:
                 dev.disconnect()
@@ -853,7 +852,7 @@ def _collect(args: argparse.Namespace) -> int:
             base.attempts.extend(dict(a, kind="retry") for a in snap.attempts)
             snap = base
         elif resumed:
-            for name, data in sorted(resumed.items()):
+            for _name, data in sorted(resumed.items()):
                 snap.merge_device(data, kind="resume")
             snap.expected_devices = sorted({*snap.expected_devices, *resumed})
             snap.attempts.insert(0, {"kind": "resumed-from-checkpoint",
@@ -876,8 +875,7 @@ def _collect(args: argparse.Namespace) -> int:
          ("Commands", f"{tracker.state.commands_done} executed, "
                       f"{tracker.state.commands_failed} failed, "
                       f"{tracker.state.commands_unsupported} unsupported, "
-                      f"{sum(p.get('counts', {}).get('deduplicated', 0) for p in snap.plans.values())}"
-                      " duplicate request(s) served from the cycle cache"),
+                      f"{_dedup_count(snap)} duplicate request(s) served from the cycle cache"),
          ("Snapshot", path), ("Log", log_path), *convergence,
          ("Execution time", _hms(time.monotonic() - started))])
     failed_now, _auth = _failed_devices(snap, False)
@@ -1190,3 +1188,11 @@ def _kv(rows: list[tuple[str, Any]]) -> None:
 def _hms(seconds: float) -> str:
     s = int(round(seconds))
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
+
+
+def _dedup_count(snap: Any) -> int:
+    return sum(p.get("counts", {}).get("deduplicated", 0) for p in snap.plans.values())
+
+
+def _checkpoint(store: Any, snap: Any, name: str) -> None:
+    store.write(snap.device_slice(name))

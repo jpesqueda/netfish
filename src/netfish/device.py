@@ -287,7 +287,8 @@ class Device:
                     current = kw.get(tkw)
                     if current is None or float(current) < spec.timeout:
                         kw[tkw] = spec.timeout
-                return ctx.execute(lambda cmd, **k: str(backend.send_command(cmd, **k)), c, **kw)
+                return str(ctx.execute(lambda cmd, **k: str(backend.send_command(cmd, **k)),
+                                       c, **kw))
 
             if isinstance(command, str):
                 return cached(command)

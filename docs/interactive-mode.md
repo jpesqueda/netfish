@@ -38,14 +38,14 @@ Without a terminal (pipelines, CI, redirected input), `netfish` with no argument
 
 | Menu | Options | Runs |
 |---|---|---|
-| PRE | device source (host, host file, testbed, saved discovery testbed), credentials, platform (auto), profile, command file, backup, change ID, output; execution plan; Advanced Options (features, backend, workers, timeouts, retries, timestamp/overwrite, discovery cache) | `netfish pre` |
-| POST | finds the PRE snapshot, offers to reuse its settings (inventory, profile, command file, backup, workers, timeouts), asks for the password again, compare, rules, expected changes, convergence, reports; warns when the profile differs from PRE | `netfish post` |
+| PRE | device source (host, host file, testbed, saved discovery testbed), credentials, platform (auto), profile (the available profiles are listed), command file, backup, change ID, output; execution plan with **[3] Preview Collection Plan** (dry run, nothing executed) and **[4] Detect Learn Models from Command File** (auto learn detection); Advanced Options (features, backend, workers, timeouts, retries, timestamp/overwrite, discovery cache, discovery before collecting, auto learn detection, command retries after a timeout); after the run, offers to **retry the failed devices** (authentication failures are not retried) | `netfish pre`, `netfish pre --dry-run`, `netfish features detect`, `netfish pre --retry-failed` |
+| POST | finds the PRE snapshot; when this session has no memory of it (a new session), offers to reuse the settings **stored in the PRE manifest** (`--reuse-pre`; no password is stored, it is asked again); otherwise offers to reuse its settings (inventory, profile, command file, backup, workers, timeouts), asks for the password again, compare, rules, expected changes, convergence, reports; warns when the profile differs from PRE | `netfish post` |
 | Compare | numbered list of snapshots found under a folder (path, date, devices, profile, collection status, change); PRE cannot be chosen again as POST; integrity, strict compatibility (overriding asks for a reason), HTML/Excel | `netfish compare`, `netfish report` |
 | Validate | POST; PRE/POST; expected changes; against a golden | `netfish validate`, `netfish golden compare` |
 | Health | live; existing snapshot; compare two snapshots (score per device before/after) | `netfish health` |
 | Golden | create, list, compare, export, import, delete (confirmation before deleting or overwriting) | `netfish golden ...` |
 | Reports | HTML, Excel, JSON, JUnit or all; PRE/POST, change, title, destination, validation file, redacted or sanitized | `netfish report` |
-| Parser tools | list parsers, list features, coverage audit, parse a RAW file, test a parser, reparse a snapshot | `netfish parsers ...`, `netfish parse`, `netfish reparse` |
+| Parser tools | list parsers, list features, coverage audit, parse a RAW file, test a parser, reparse a snapshot, **snapshot parser coverage**, **detect learn models from a command file** | `netfish parsers ...`, `netfish parse`, `netfish reparse`, `netfish parsers coverage`, `netfish features detect` |
 | Manage testbeds | discovery; view `Inventory.csv`; generate a testbed YAML from an inventory file **without connecting** (platforms left empty become `auto`); validate a testbed (no connection); test connectivity (discovery without capabilities, cache or RAW); discovery cache list/show/clear; export the discovery files; view a device's cached capabilities | `netfish discover`, `netfish inventory ...` |
 
 ## Session memory and passwords
@@ -59,8 +59,13 @@ memory until you quit; it is never written to disk, never shown, and erased when
 session ends. It is handed to the operation through the `NETFISH_PASSWORD` variable of
 the Netfish process only for the duration of that operation, never on a command line.
 
+## Progress
+
+* Progress bars (0.3.1) are shared with the CLI: with `rich` installed
+  (`netfish[interactive]`) discovery and collection show live bars (devices, commands,
+  parsing, models); without it, plain progress lines. `--no-progress` turns them off.
+
 ## Not implemented yet
 
-* A live progress bar during discovery and collection (the console shows the summary
-  table when the operation ends; details go to the log files).
-* HTML/Excel reports for health checks (health writes `health.json`).
+* A standalone HTML/Excel report for `netfish health` (health writes `health.json`; the
+  activity reports include the health checks of the POST snapshot since 0.3.1).

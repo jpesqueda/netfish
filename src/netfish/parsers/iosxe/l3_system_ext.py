@@ -122,7 +122,8 @@ class ShowIpEigrpNeighbors(BaseParser):
                 continue
             if m := self._AS.search(line):
                 vr = self._VR.search(line)
-                name = m.group("asn") if not m.group("vrf") else f"{m.group('asn')}:{m.group('vrf')}"
+                asn, vrf = m.group("asn"), m.group("vrf")
+                name = f"{asn}:{vrf}" if vrf else asn
                 cur = out.setdefault(name, {"neighbors": {}})
                 if vr:
                     cur["virtual_instance"] = vr.group("vr")

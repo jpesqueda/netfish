@@ -56,7 +56,7 @@ def snapshot_coverage(snap: Snapshot) -> dict[str, Any]:
                 c["failed"] += 1
                 c[f"failed_{st.lower()}"] += 1
         if not plan:  # snapshots older than 0.3.1: derive from the capture record
-            for cmd, item in rec.commands.items():
+            for item in rec.commands.values():
                 c["executed" if item.ok else "failed"] += 1
         for cmd, out in parsing.items():
             st = str(out.get("status"))
@@ -67,7 +67,9 @@ def snapshot_coverage(snap: Snapshot) -> dict[str, Any]:
         for feat, meta in (snap.models.get(dev) or {}).items():
             comp = str(meta.get("completeness", "?"))
             by_feature[feat][comp] += 1
-            by_feature[feat]["semantic_rules" if feat in RULES else "plain_diff"] += 1
+            kind = ("counter_deltas" if feat == "interface_counters" else
+                    "semantic_rules" if feat in RULES else "plain_diff")
+            by_feature[feat][kind] += 1
             c[f"model_{comp.lower()}"] += 1
         parsed_ok = c["parse_parsed"] + c["parse_valid_empty"]
         total_parse = sum(c[f"parse_{k.lower()}"] for k in PARSE_KEYS if k != "RAW_ONLY")

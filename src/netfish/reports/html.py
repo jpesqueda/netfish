@@ -53,7 +53,8 @@ var(--line);background:var(--head);font-size:12px;max-height:480px;overflow:auto
 .badge{display:inline-block;padding:1px 8px;border-radius:10px;font-weight:600;font-size:12px}
 .ok{background:var(--ok-bg);color:var(--ok)}.warn{background:var(--warn-bg);color:var(--warn)}
 .bad{background:var(--bad-bg);color:var(--bad)}.orng{background:var(--or-bg);color:var(--or)}
-details.sec{margin-left:0;border:1px solid var(--line);border-radius:6px;padding:4px 10px}.muted{background:var(--mu-bg);color:var(--muted)}
+details.sec{margin-left:0;border:1px solid var(--line);border-radius:6px;padding:4px 10px}
+.muted{background:var(--mu-bg);color:var(--muted)}
 .exp{background:var(--exp-bg);color:var(--exp)}.big{font-size:16px;padding:3px 14px}
 .cards{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}.group{margin-top:10px}
 .group>span{font-size:12px;color:var(--muted);text-transform:uppercase}

@@ -28,9 +28,11 @@ Snapshots written by netfish 0.1.x (schema v1) can still be loaded and compared.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
+import os
 import threading
 import time
 import uuid
@@ -446,6 +448,7 @@ class Snapshot:
                 layout[dev]["parsed"] = parsed_files
             if dev in self.backups:
                 _write_text(ddir / "backup" / "running-config.txt", self.backups[dev])
+                _owner_only(ddir / "backup" / "running-config.txt")
                 layout[dev]["backup"] = "backup/running-config.txt"
 
         manifest: dict[str, Any] = {
@@ -624,6 +627,12 @@ def _unique_files(commands: Sequence[str]) -> dict[str, str]:
 def _read_raw(path: Path) -> str:
     with path.open(encoding="utf-8", newline="") as fh:
         return fh.read()
+
+
+def _owner_only(path: Path) -> None:
+    """Best effort owner-only permissions for sensitive files (no-op where unsupported)."""
+    with contextlib.suppress(OSError):  # Windows ACLs / exotic filesystems
+        os.chmod(path, 0o600)
 
 
 def _write_text(path: Path, text: str) -> None:

@@ -51,6 +51,7 @@ def sanitizer_for(*snaps: Snapshot | None) -> Sanitizer:
             hosts.update(str(ident.get(k)) for k in ("hostname", "fqdn") if ident.get(k))
             if ident.get("serial_number"):
                 serials.add(str(ident["serial_number"]))
+            serials.update(str(x) for x in ident.get("stack_serials") or [] if x)
         for feats in snap.features.values():
             plat = feats.get("platform") or {}
             if isinstance(plat, dict):

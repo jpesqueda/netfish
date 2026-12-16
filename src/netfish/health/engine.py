@@ -587,7 +587,8 @@ def _optics(dev: _Device, policy: HealthPolicy) -> CheckOutcome:
     src, miss = _model(dev, "transceiver", "Optics")
     if miss:
         return miss
-    alarms, warns = [], []
+    alarms: list[str] = []
+    warns: list[str] = []
     for name, metrics in (src.data or {}).items():
         for metric, m in (metrics or {}).items():
             flag = (m or {}).get("flag") if isinstance(m, Mapping) else None

@@ -151,3 +151,17 @@ def test_health_from_snapshot_without_device_access(tmp_path: Path,
     text = capsys.readouterr().out
     assert code != 0  # PSU 2A has no input power in the after lab
     assert "power" in text.lower()
+
+
+def test_topology_evidence_reads_models_without_device_access(tmp_path: Path) -> None:
+    from netfish.topology.evidence import evidence_from_snapshot
+
+    out = tmp_path / "act"
+    main(["pre", "-t", str(LAB / "testbed_enterprise.yaml"), "--profile", "enterprise",
+          "-o", str(out), "--no-progress"])
+    ev = evidence_from_snapshot(Snapshot.load(out / "Pre_Checks"))
+    dev = ev.devices["ACC-SW1"]
+    assert {"cdp", "lldp", "etherchannel", "interface"} <= set(dev.models)
+    assert dev.provenance["cdp"]["evidence"]
+    assert "bgp" in dev.missing  # BGP not active on the lab switch
+    json.dumps(ev.to_dict(), default=str)

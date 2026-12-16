@@ -175,8 +175,9 @@ def _coverage_cmd(args: argparse.Namespace) -> int:
     print()
     _table(("Model", "Complete", "Partial", "Failed", "Empty", "Comparison"),
            [(f, str(c.get("COMPLETE", 0)), str(c.get("PARTIAL", 0)), str(c.get("FAILED", 0)),
-             str(c.get("EMPTY", 0)), "semantic rules" if c.get("semantic_rules") else
-             "plain diff") for f, c in cov["by_feature"].items()])
+             str(c.get("EMPTY", 0)), "counter deltas" if c.get("counter_deltas") else
+             "semantic rules" if c.get("semantic_rules") else "plain diff")
+            for f, c in cov["by_feature"].items()])
     if cov["to_extend"]:
         print("\n    Where to extend (commands executed without a full parser):")
         for e in cov["to_extend"][:30]:

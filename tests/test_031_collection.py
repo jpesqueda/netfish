@@ -220,3 +220,14 @@ def test_auto_learn_from_commands_only() -> None:
     rec = snap.records()["ACC-SW1"]
     assert rec.features["etherchannel"].auto
     assert rec.status.value == "SUCCESS"  # auto models never fail a device
+
+
+def test_backup_file_is_owner_only(pre_snapshot: tuple[Snapshot, Path]) -> None:
+    import os
+    import stat
+
+    _snap, path = pre_snapshot
+    backup = path / "ACC-SW1" / "backup" / "running-config.txt"
+    assert backup.is_file()
+    if os.name == "posix":
+        assert stat.S_IMODE(backup.stat().st_mode) == 0o600

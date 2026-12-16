@@ -1,0 +1,23 @@
+# Example assurance policy for `netfish compare|post --assurance-policy`.
+# Nothing in a policy can turn missing evidence into PASS.
+identity:
+  allow:
+    hardware_replaced: [ACC-SW1]        # planned RMA: accepted (stays MISMATCH, accepted_by_policy)
+reload_expected: false                  # a reload during the window is FAIL (true: CHANGE)
+semantic:
+  ignore:
+    - "cdp:*|SEP*"                      # IP phones come and go
+  thresholds:
+    mac_table_drop_pct: 30
+    auth_sessions_drop_pct: 20
+    dhcp_bindings_drop_pct: 30
+    device_tracking_drop_pct: 30
+    optical_rx_drop_db: 3.0
+counters:
+  thresholds:
+    in_crc: {max_delta: 0, severity: WARNING}
+    out_drops: {max_rate: 10, severity: WARNING}
+  interfaces:
+    "Te*":
+      in_crc: {max_delta: 0, severity: FAIL}
+  ignore_interfaces: ["Vlan*"]

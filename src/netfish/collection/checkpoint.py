@@ -10,6 +10,7 @@ credentials; they are deleted once the snapshot is saved.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -34,10 +35,8 @@ class CheckpointStore:
             self.dir.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, ensure_ascii=False, default=str), encoding="utf-8")
-            try:
+            with contextlib.suppress(OSError):  # Windows / exotic filesystems
                 os.chmod(tmp, 0o600)
-            except OSError:  # Windows / exotic filesystems: best effort
-                pass
             os.replace(tmp, path)
         return path
 
@@ -58,14 +57,10 @@ class CheckpointStore:
         if not self.dir.is_dir():
             return
         for f in self.dir.glob("*"):
-            try:
+            with contextlib.suppress(OSError):
                 f.unlink()
-            except OSError:
-                pass
-        try:
+        with contextlib.suppress(OSError):
             self.dir.rmdir()
-        except OSError:
-            pass
 
 
 def completed(data: dict[str, Any]) -> bool:

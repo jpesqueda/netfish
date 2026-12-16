@@ -13,6 +13,7 @@ promise a fixed number of commands that will not run.
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import threading
 import time
@@ -106,10 +107,9 @@ class ProgressTracker:
                     s.devices_failed += 1
                     s.errors += 1
         for listener in self.listeners:
-            try:
+            # a broken renderer never stops a collection
+            with contextlib.suppress(Exception):
                 listener.event(kind, **data)
-            except Exception:  # a broken renderer never stops a collection
-                pass
 
 
 def _hms(seconds: float) -> str:

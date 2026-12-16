@@ -255,18 +255,20 @@ def build_plan(device: str, platform: str, *, features: Sequence[str] = (),
     if profile is not None:
         for pc in profile.commands_for(platform):
             decision = decide(pc) if decide is not None else None
-            extra = {"timeout": getattr(pc, "timeout", None),
-                     "sensitive": getattr(pc, "sensitive", False) or None,
-                     "cost": getattr(pc, "cost", None)}
+            timeout = getattr(pc, "timeout", None)
+            sensitive = getattr(pc, "sensitive", False) or None
+            cost = getattr(pc, "cost", None)
             src = f"profile:{profile.name}"
             if decision is None:
-                pb.request(pc.command, src, required=not pc.optional, **extra)
+                pb.request(pc.command, src, required=not pc.optional, timeout=timeout,
+                           sensitive=sensitive, cost=cost)
             elif decision.startswith("optional:"):
                 pb.request(pc.command, src, required=False,
-                           reason=decision.split(":", 1)[1].strip(), **extra)
+                           reason=decision.split(":", 1)[1].strip(), timeout=timeout,
+                           sensitive=sensitive, cost=cost)
             else:
                 pb.request(pc.command, src, required=False, decision="NOT_APPLICABLE",
-                           reason=decision, **extra)
+                           reason=decision, timeout=timeout, sensitive=sensitive, cost=cost)
     if backup_command:
         pb.request(backup_command, "backup", required=True, sensitive=True)
     return pb.build()

@@ -169,4 +169,5 @@ class DiscoveryResult:
                 "capabilities": dict(self.capabilities)}
 
 
-__all__ = ["IDENTITY_FIELDS", "Confidence", "DeviceIdentity", "DiscoveryResult", "DiscoveryStatus", "now"]
+__all__ = ["IDENTITY_FIELDS", "Confidence", "DeviceIdentity", "DiscoveryResult",
+           "DiscoveryStatus", "now"]

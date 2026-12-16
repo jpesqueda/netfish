@@ -226,7 +226,8 @@ def identity_of(snap: Snapshot, device: str) -> DeviceIdentityRecord:
         rec.set("platform", r.os, "snapshot")
         rec.set("management_ip", getattr(r, "host", None), "snapshot")
     feats = snap.features.get(device, {})
-    plat = feats.get("platform") if isinstance(feats.get("platform"), Mapping) else {}
+    plat_any = feats.get("platform")
+    plat: Mapping[str, Any] = plat_any if isinstance(plat_any, Mapping) else {}
     rec.set("serial", plat.get("serial"), "platform model")
     rec.set("model", plat.get("chassis") or plat.get("model"), "platform model")
     rec.set("hostname", plat.get("hostname"), "platform model")

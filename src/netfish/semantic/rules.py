@@ -148,9 +148,8 @@ def reload_detected(pre_uptime: int | None, post_uptime: int | None,
         return None
     if post_uptime < pre_uptime:
         return True
-    if elapsed is not None and post_uptime + 120 < elapsed:
-        return True  # uptime shorter than the time between both collections
-    return False
+    # uptime shorter than the time between both collections
+    return elapsed is not None and post_uptime + 120 < elapsed
 
 
 # --------------------------------------------------------------------------- #
@@ -228,7 +227,7 @@ def _vlan_set(text: Any) -> set[int] | None:
     if text is None:
         return None
     try:
-        return set(expand_vlans(str(text)))
+        return set(expand_vlans(str(text)) or ())
     except Exception:
         return None
 

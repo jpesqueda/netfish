@@ -12,7 +12,7 @@ import re
 from typing import Any
 
 from ...base import BaseParser
-from .._util import SEPARATOR, key_of, to_int
+from .._util import SEPARATOR, key_of
 
 
 class ShowSpanningTreeSummary(BaseParser):

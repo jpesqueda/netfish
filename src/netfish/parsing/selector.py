@@ -226,7 +226,7 @@ def _ntc_index() -> Any:
     global _NTC_INDEX
     if _NTC_INDEX is None:
         import textfsm.clitable as clitable
-        from ntc_templates.parse import _get_template_dir
+        from ntc_templates.parse import _get_template_dir  # type: ignore[import-untyped]
 
         _NTC_INDEX = clitable.CliTable("index", _get_template_dir())
     return _NTC_INDEX
@@ -305,7 +305,8 @@ class ParserSelector:
         except Exception:
             return False
 
-    def _run(self, cand: str, platform: str, command: str, output: str) -> tuple[Any, str, str | None]:
+    def _run(self, cand: str, platform: str, command: str,
+             output: str) -> tuple[Any, str, str | None]:
         if cand in ("native", "plugin"):
             from ..engine import get_engine
 

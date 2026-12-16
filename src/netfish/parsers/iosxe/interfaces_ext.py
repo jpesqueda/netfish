@@ -15,7 +15,7 @@ device does not print are absent.
 from __future__ import annotations
 
 import re
-from typing import Any, ClassVar
+from typing import Any
 
 from ...base import BaseParser
 from .._util import SEPARATOR, header_positions, key_of, to_float, to_int

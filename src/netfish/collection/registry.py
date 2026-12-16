@@ -172,7 +172,7 @@ class CommandRegistry:
                 return
             self._loaded = True
             if self.load_builtin:
-                text = resources.files(__package__).joinpath("data", "commands.yaml") \
+                text = resources.files(__package__).joinpath("data/commands.yaml") \
                     .read_text(encoding="utf-8")
                 for spec in load_specs(text, "builtin"):
                     self.register(spec)
@@ -190,7 +190,7 @@ class CommandRegistry:
                 self._from_features()
 
     def _from_features(self) -> None:
-        from ..ops import _FEATURES, list_features
+        from ..ops import _FEATURES, list_features  # type: ignore[attr-defined]
 
         list_features()  # loads feature entry points
         for name, cls in sorted(_FEATURES.items()):
@@ -304,7 +304,7 @@ def detect_features(platform: str | None, commands: Iterable[str], *,
     for every feature with at least one of its commands available. A model built
     with ``complete=False`` is partial and must be reported as such.
     """
-    from ..ops import _FEATURES, list_features
+    from ..ops import _FEATURES, list_features  # type: ignore[attr-defined]
 
     if not platform:
         return {}
