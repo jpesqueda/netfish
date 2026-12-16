@@ -290,7 +290,7 @@ def _select(tbobj: Any, names: list[str]) -> list[Any]:
 
 
 def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
-    if args.cmd == "parsers" and args.action in ("audit", "test"):
+    if args.cmd == "parsers" and args.action in ("audit", "test", "coverage"):
         from . import cli_parsers
 
         return cli_parsers.dispatch(args)

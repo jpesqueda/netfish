@@ -275,6 +275,46 @@ class Snapshot:
     integrity: IntegrityReport | None = None
 
     # ------------------------------------------------------------------ #
+    # 0.3.1: per-device slices (checkpoints, retry of failed devices, resume)
+    # ------------------------------------------------------------------ #
+    def device_slice(self, name: str) -> dict[str, Any]:
+        """Everything this snapshot holds about one device (JSON-serializable).
+
+        Used for checkpoints while collecting and for merging retried devices.
+        Contains the configuration backup when one was taken; never credentials.
+        """
+        data: dict[str, Any] = {"device": name, "run_id": self.run_id,
+                                "snapshot_id": self.snapshot_id, "saved_at": _now()}
+        for key in DEVICE_SLICES:
+            table = getattr(self, key)
+            if name in table:
+                data[key] = table[name]
+        if name in self.captures:
+            data["capture"] = self.captures[name].to_dict()
+        return data
+
+    def merge_device(self, data: Mapping[str, Any], *, kind: str = "retry") -> None:
+        """Replace one device's data with ``data`` (a :meth:`device_slice`).
+
+        The device's previous data is dropped as a whole (never mixed), and the
+        run that produced the new data is recorded, so evidence collected
+        outside the original window can always be identified.
+        """
+        name = str(data["device"])
+        for key in DEVICE_SLICES:
+            getattr(self, key).pop(name, None)
+            if key in data and data[key] is not None:
+                getattr(self, key)[name] = data[key]
+        if "capture" in data:
+            self.captures[name] = DeviceCapture.from_dict(name, dict(data["capture"]))
+        if name not in self.expected_devices and self.expected_devices:
+            self.expected_devices.append(name)
+        runs = self.collection.setdefault("device_runs", {})
+        runs[name] = {"run_id": data.get("run_id"), "kind": kind,
+                      "collected_at": data.get("saved_at"),
+                      "outside_original_window": data.get("run_id") != self.run_id}
+
+    # ------------------------------------------------------------------ #
     # Status
     # ------------------------------------------------------------------ #
     def records(self) -> dict[str, DeviceCapture]:
@@ -911,6 +951,10 @@ def take_snapshot(
                                 detect_features, progress)
                 if parse_commands:
                     _parse_commands(ctx, rec, cmd_data, parsing, parsed, progress)
+                for outcome in list(ctx.parsed.values()):  # learn features' parses too
+                    cmd = getattr(outcome, "command", None)
+                    if cmd and cmd not in parsing:
+                        parsing[cmd] = outcome.to_dict()
                 for obj_notes in models.values():
                     for cmd, note in (obj_notes.pop("_notes", None) or {}).items():
                         parsing.setdefault(cmd, note)
@@ -1025,6 +1069,11 @@ def _parse_commands(ctx: Any, rec: DeviceCapture, cmd_data: Mapping[str, str],
         parsing[cmd] = outcome.to_dict()
         if outcome.status.has_data and outcome.data is not None:
             parsed[cmd] = outcome.data
+
+
+#: per-device tables of a snapshot (see Snapshot.device_slice)
+DEVICE_SLICES = ("features", "commands", "errors", "raw", "backups", "identities", "discovery",
+                 "capabilities", "plans", "evidence", "models", "parsing", "parsed")
 
 
 def _management_ip(dev: Any) -> str | None:

@@ -133,12 +133,26 @@ def _strings(value: Any, out: set[str]) -> None:
         out.add(str(value).lower())
 
 
-def table_coverage(output: str, data: Any) -> tuple[float | None, int]:
-    """Fraction of table rows whose first token appears in ``data`` (heuristic).
+_ENTITY = re.compile(
+    r"^(?:[A-Za-z][A-Za-z_-]*\d+(?:[/:.]\d+)*"            # interfaces, VLAN0010, Po1
+    r"|\d{1,3}(?:\.\d{1,3}){3}(?:/\d+)?"                  # IPv4 address / prefix
+    r"|[0-9a-fA-F]{4}\.[0-9a-fA-F]{4}\.[0-9a-fA-F]{4}"     # Cisco MAC
+    r"|(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}"                # MAC
+    r"|\d+)$")                                             # VLAN / group / index
 
-    Rows are the lines after the last separator line (``----``), or after the first
-    line when there is none, that do not start with white space (continuation lines
-    are ignored). Returns ``(None, rows)`` when the output has no rows.
+
+def _norm_tok(tok: str) -> str:
+    return tok.strip(",;()*").lower().rstrip(":")
+
+
+def table_coverage(output: str, data: Any) -> tuple[float | None, int]:
+    """Fraction of data rows the parsed result accounts for (heuristic).
+
+    Candidate rows are lines, after the last separator line (``----``) or the first
+    line, that do not start with white space and whose first token looks like an
+    entity (interface, IP, MAC, number...). Headers, legends and footers are not
+    rows. A row is accounted for when any of its tokens appears in ``data``.
+    Returns ``(None, 0)`` when the output has no candidate rows.
     """
     lines = output.replace("\r", "").splitlines()
     start = 0
@@ -147,23 +161,30 @@ def table_coverage(output: str, data: Any) -> tuple[float | None, int]:
             start = i + 1
     if start == 0:
         start = 1
-    rows = [ln for ln in lines[start:] if ln.strip() and not ln[0].isspace()
-            and not _SEPARATOR.match(ln)]
+    rows = []
+    for ln in lines[start:]:
+        if not ln.strip() or ln[0].isspace() or _SEPARATOR.match(ln):
+            continue
+        first = _norm_tok(ln.split()[0])
+        if _ENTITY.match(first):
+            rows.append(ln)
     if not rows:
         return None, 0
     found: set[str] = set()
     _strings(data, found)
     hit = 0
     for row in rows:
-        m = _TOKEN.match(row.strip())
-        if not m:
+        toks = [_norm_tok(t) for t in row.split()]
+        if any(t and t in found for t in toks):
+            hit += 1
             continue
-        tok = m.group(0).lower().rstrip(":")
-        if tok in found or any(s == tok or s.startswith(tok + " ") for s in found):
+        tok = toks[0]
+        if any(s == tok or s.startswith(tok + " ") for s in found):
             hit += 1
             continue
         suffix = re.search(r"\d[\d/.:]*$", tok)
-        if suffix and any(s[:1] == tok[:1] and s.endswith(suffix.group(0)) for s in found):
+        if suffix and any(s.endswith(suffix.group(0)) and (s[:1] == tok[:1] or tok.isdigit())
+                          for s in found):
             hit += 1
     return hit / len(rows), len(rows)
 

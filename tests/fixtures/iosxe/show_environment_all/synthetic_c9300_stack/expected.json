@@ -18,7 +18,8 @@
     },
     "Switch 1 Fan Ps-2": {
       "state": "NOT PRESENT",
-      "ok": null
+      "ok": null,
+      "present": false
     },
     "Switch 2 Fan 1": {
       "state": "OK",
@@ -38,7 +39,8 @@
     },
     "Switch 2 Fan Ps-2": {
       "state": "NOT PRESENT",
-      "ok": null
+      "ok": null,
+      "present": false
     }
   },
   "power_supplies": {

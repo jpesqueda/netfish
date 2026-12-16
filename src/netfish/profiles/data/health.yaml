@@ -8,6 +8,14 @@ optional_features:
 - bgp
 - ospf
 - vlan
+# 0.3.1 health models (Catalyst / IOS-XE first; other platforms: not assessed)
+- environment
+- stack
+- etherchannel
+- stp
+- ntp
+- poe
+- transceiver
 commands:
   ios:
   - show processes cpu sorted
@@ -27,6 +35,13 @@ commands:
   - show logging
   - command: show interfaces counters errors
     optional: true
+  - {command: show switch, requires: [stackwise]}
+  - {command: show etherchannel summary, requires: [etherchannel]}
+  - {command: show spanning-tree summary, requires: [stp]}
+  - {command: show spanning-tree root, requires: [stp]}
+  - {command: show ntp status, optional: true}
+  - {command: show power inline, requires: [poe]}
+  - {command: show interfaces transceiver detail, optional: true, cost: high}
   nxos:
   - show system resources
   - show environment

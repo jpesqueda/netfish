@@ -143,7 +143,9 @@ class ShowEnvironmentAll(BaseParser):
                 if m.group("sw"):
                     switch = m.group("sw")
                 what, state = " ".join(m.group("what").upper().split()), m.group("state").strip()
-                entry = {"state": state, "ok": state_ok(state)}
+                entry: dict[str, Any] = {"state": state, "ok": state_ok(state)}
+                if state.lower() in ("not present", "absent"):
+                    entry["present"] = False
                 prefix = f"Switch {switch} " if switch else ""
                 if "TEMPERATURE" in what:
                     temps[f"{prefix}{what.title()}"] = entry
