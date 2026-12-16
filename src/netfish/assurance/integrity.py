@@ -160,7 +160,8 @@ def _layout_files(root: Path, layout: dict[str, Any], report: IntegrityReport
             report.errors.append(f"layout of device {dev!r} is malformed")
             continue
         base = lay["dir"]
-        for kind, sub in (("features", ""), ("commands", "commands/"), ("raw", "raw/")):
+        for kind, sub in (("features", ""), ("commands", "commands/"), ("raw", "raw/"),
+                          ("parsed", "parsed/")):
             entries = lay.get(kind, {})
             if not isinstance(entries, dict):
                 report.errors.append(f"layout of device {dev!r}: {kind!r} is malformed")

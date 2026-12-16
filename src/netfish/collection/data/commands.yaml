@@ -1,0 +1,158 @@
+# Netfish command registry (declarative). Read-only commands only.
+#
+# Each entry describes ONE command on a set of platforms:
+#   id          stable identifier (dotted); the same id may appear for other platforms
+#   command     canonical command, as it is executed
+#   platforms   netfish platforms where the syntax is known to exist
+#   aliases     other spellings that the device treats as the SAME command
+#               (keyword abbreviations of the same CLI keyword). Equivalent requests
+#               are executed once per collection cycle.
+#   alternatives commands to try ONLY when the device rejects the canonical one as
+#               unknown; listed only when the output format is the same
+#   requires    capabilities (netfish.capabilities) the command depends on
+#   learn       learn models that use the output (merged with the Feature classes)
+#   parsers     parser candidates; [] means RAW evidence only (no parsing)
+#   cost        low | normal | high (output size / CPU on the device)
+#   timeout     seconds (overrides the run's command timeout when larger)
+#   sensitive   output may contain secrets: never shown in reports, stored only
+#               where the configuration backup is stored
+#   output      table | blocks | text (used for the parser coverage heuristic)
+#   min_version minimum OS version, ONLY when verified (null = not verified)
+#
+# Aliases below are IOS / IOS-XE keyword abbreviations ("interface" is an
+# unambiguous prefix of the "interfaces" keyword, "int" of "interface").
+
+# --- device and platform -------------------------------------------------------------
+- {id: system.clock, command: show clock, platforms: [ios, iosxe, nxos, eos], cost: low,
+   output: text}
+- {id: platform.version, command: show version, platforms: [ios, iosxe, nxos, eos, iosxr, asa,
+   junos], cost: low, output: blocks, learn: [device_identity]}
+- {id: hardware.inventory, command: show inventory, platforms: [ios, iosxe, nxos, eos, iosxr],
+   cost: low, output: blocks, learn: [device_identity]}
+- {id: hardware.stack, command: show switch, platforms: [iosxe], requires: [stackwise],
+   cost: low, output: table}
+- {id: hardware.stack_ports, command: show switch stack-ports summary, platforms: [iosxe],
+   requires: [stackwise], cost: low, output: table}
+- {id: hardware.module, command: show module, platforms: [ios, iosxe, nxos],
+   requires: [modular_hardware], cost: low, output: table}
+- {id: hardware.environment, command: show environment all, platforms: [ios, iosxe, eos],
+   alternatives: [show environment], cost: normal, output: blocks}
+- {id: hardware.redundancy, command: show redundancy, platforms: [ios, iosxe], cost: low,
+   output: blocks}
+- {id: system.license, command: show license summary, platforms: [iosxe], cost: low,
+   output: table}
+
+# --- interfaces ------------------------------------------------------------------------
+- {id: interfaces.detail, command: show interfaces, platforms: [ios, iosxe],
+   aliases: [show interface], cost: high, timeout: 300, output: blocks}
+- {id: interfaces.description, command: show interfaces description, platforms: [ios, iosxe],
+   aliases: [show interface description], cost: low, output: table}
+- {id: interfaces.counters, command: show interfaces counters, platforms: [ios, iosxe],
+   aliases: [show interface counters], cost: normal, output: table}
+- {id: interfaces.counters_errors, command: show interfaces counters errors,
+   platforms: [ios, iosxe, eos], aliases: [show interface counters errors], cost: normal,
+   output: table}
+- {id: interfaces.status, command: show interfaces status, platforms: [ios, iosxe, eos],
+   aliases: [show interface status], cost: low, output: table}
+- {id: interfaces.switchport, command: show interfaces switchport, platforms: [ios, iosxe],
+   aliases: [show interface switchport], cost: high, timeout: 300, output: blocks}
+- {id: interfaces.ip_brief, command: show ip interface brief, platforms: [ios, iosxe, eos],
+   aliases: [show ip int brief, show ip int br], cost: low, output: table}
+- {id: interfaces.trunk, command: show interfaces trunk, platforms: [ios, iosxe, eos],
+   aliases: [show interface trunk], cost: low, output: table}
+- {id: interfaces.link, command: show interfaces link, platforms: [ios, iosxe],
+   aliases: [show interface link], cost: low, output: table}
+- {id: interfaces.transceiver, command: show interfaces transceiver detail,
+   platforms: [ios, iosxe], aliases: [show interface transceiver detail], cost: high,
+   timeout: 300, output: table}
+
+# --- layer 2 ---------------------------------------------------------------------------
+- {id: l2.vlan, command: show vlan brief, platforms: [ios, iosxe], cost: low, output: table}
+- {id: l2.stp_summary, command: show spanning-tree summary, platforms: [ios, iosxe, nxos],
+   requires: [stp], cost: low, output: blocks}
+- {id: l2.stp_root, command: show spanning-tree root, platforms: [ios, iosxe, nxos],
+   requires: [stp], cost: low, output: table}
+- {id: l2.stp_detail, command: show spanning-tree detail, platforms: [ios, iosxe, nxos],
+   requires: [stp], cost: high, timeout: 300, output: blocks}
+- {id: l2.stp_inconsistent, command: show spanning-tree inconsistentports,
+   platforms: [ios, iosxe, nxos], requires: [stp], cost: low, output: table}
+- {id: l2.mac_table, command: show mac address-table, platforms: [ios, iosxe, nxos, eos],
+   alternatives: [show mac-address-table], cost: high, timeout: 300, output: table}
+- {id: l2.mac_count, command: show mac address-table count, platforms: [ios, iosxe],
+   alternatives: [show mac-address-table count], cost: low, output: blocks}
+- {id: l2.etherchannel, command: show etherchannel summary, platforms: [ios, iosxe],
+   requires: [etherchannel], cost: low, output: table}
+- {id: l2.lacp_neighbor, command: show lacp neighbor, platforms: [ios, iosxe],
+   requires: [lacp], cost: low, output: blocks}
+- {id: l2.lacp_internal, command: show lacp internal, platforms: [ios, iosxe],
+   requires: [lacp], cost: low, output: blocks}
+
+# --- layer 3 ---------------------------------------------------------------------------
+- {id: l3.arp, command: show ip arp, platforms: [ios, iosxe, eos], cost: normal, output: table}
+- {id: l3.route, command: show ip route, platforms: [ios, iosxe, eos], cost: high,
+   timeout: 300, output: blocks}
+- {id: l3.route_summary, command: show ip route summary, platforms: [ios, iosxe], cost: low,
+   output: table}
+- {id: l3.protocols, command: show ip protocols, platforms: [ios, iosxe], cost: low,
+   output: blocks}
+- {id: l3.bgp_summary, command: show ip bgp summary, platforms: [ios, iosxe, eos],
+   requires: [bgp], alternatives: [show bgp ipv4 unicast summary], cost: low, output: table}
+- {id: l3.ospf_neighbor, command: show ip ospf neighbor, platforms: [ios, iosxe, eos],
+   requires: [ospf], cost: low, output: table}
+- {id: l3.ospf_interface, command: show ip ospf interface brief, platforms: [ios, iosxe],
+   requires: [ospf], cost: low, output: table}
+- {id: l3.eigrp_neighbors, command: show ip eigrp neighbors, platforms: [ios, iosxe],
+   requires: [eigrp], cost: low, output: table}
+- {id: l3.hsrp, command: show standby brief, platforms: [ios, iosxe], requires: [hsrp],
+   cost: low, output: table}
+- {id: l3.vrrp, command: show vrrp brief, platforms: [ios, iosxe], requires: [vrrp],
+   cost: low, output: table}
+- {id: l3.vrf, command: show vrf, platforms: [ios, iosxe], cost: low, output: table}
+
+# --- neighbor discovery ----------------------------------------------------------------
+- {id: neighbors.cdp, command: show cdp neighbors, platforms: [ios, iosxe, nxos], cost: low,
+   output: table}
+- {id: neighbors.cdp_detail, command: show cdp neighbors detail, platforms: [ios, iosxe, nxos],
+   cost: normal, output: blocks}
+- {id: neighbors.lldp, command: show lldp neighbors, platforms: [ios, iosxe, nxos, eos],
+   cost: low, output: table}
+- {id: neighbors.lldp_detail, command: show lldp neighbors detail,
+   platforms: [ios, iosxe, nxos, eos], cost: normal, output: blocks}
+
+# --- security --------------------------------------------------------------------------
+- {id: sec.port_security, command: show port-security, platforms: [ios, iosxe], cost: low,
+   output: table}
+- {id: sec.auth_sessions, command: show authentication sessions, platforms: [ios, iosxe],
+   alternatives: [show access-session], cost: normal, output: table}
+- {id: sec.dhcp_snooping, command: show ip dhcp snooping, platforms: [ios, iosxe], cost: low,
+   output: blocks}
+- {id: sec.dhcp_snooping_binding, command: show ip dhcp snooping binding,
+   platforms: [ios, iosxe], cost: normal, output: table}
+- {id: sec.dai_interfaces, command: show ip arp inspection interfaces, platforms: [ios, iosxe],
+   cost: low, output: table}
+- {id: sec.device_tracking, command: show device-tracking database, platforms: [iosxe],
+   cost: normal, output: table}
+
+# --- power over ethernet ---------------------------------------------------------------
+- {id: poe.power_inline, command: show power inline, platforms: [ios, iosxe],
+   requires: [poe], cost: low, output: table}
+
+# --- system health ---------------------------------------------------------------------
+- {id: system.cpu, command: show processes cpu sorted, platforms: [ios, iosxe],
+   alternatives: [show processes cpu], cost: normal, output: table}
+- {id: system.memory, command: show processes memory sorted, platforms: [ios, iosxe],
+   alternatives: [show processes memory], cost: normal, output: table}
+- {id: system.ntp_status, command: show ntp status, platforms: [ios, iosxe, nxos, eos],
+   cost: low, output: text}
+- {id: system.ntp_associations, command: show ntp associations, platforms: [ios, iosxe],
+   cost: low, output: table}
+- {id: system.logging, command: show logging, platforms: [ios, iosxe, eos], parsers: [],
+   cost: high, timeout: 300, output: text}
+- {id: system.resources, command: show system resources, platforms: [nxos], cost: low,
+   output: blocks}
+
+# --- configuration (sensitive) ---------------------------------------------------------
+- {id: config.running, command: show running-config, platforms: [ios, iosxe, nxos, eos, iosxr,
+   asa], parsers: [], sensitive: true, cost: high, timeout: 600, output: text}
+- {id: config.running, command: show configuration | display set, platforms: [junos],
+   parsers: [], sensitive: true, cost: high, timeout: 600, output: text}

@@ -14,7 +14,7 @@ from importlib.metadata import entry_points
 from typing import TYPE_CHECKING, Any
 
 from ..exceptions import FeatureNotSupportedError
-from . import acl, arp, bgp, interface, ospf, platform, pool, routing, vlan  # noqa: F401
+from . import acl, arp, bgp, enterprise, interface, ospf, platform, pool, routing, vlan  # noqa: F401
 from .base import _FEATURES, Feature, register_feature
 
 if TYPE_CHECKING:

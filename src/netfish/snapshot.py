@@ -34,7 +34,7 @@ import logging
 import threading
 import time
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -96,6 +96,9 @@ class ItemCapture:
     duration: float = 0.0
     #: per-command errors (features only)
     errors: dict[str, str] = field(default_factory=dict)
+    #: 0.3.1: learn model built automatically from the collected commands (not
+    #: requested); it never lowers the device capture status
+    auto: bool = False
 
     @property
     def ok(self) -> bool:
@@ -107,6 +110,8 @@ class ItemCapture:
             out["error"] = self.error
         if self.errors:
             out["errors"] = dict(self.errors)
+        if self.auto:
+            out["auto"] = True
         return out
 
     @classmethod
@@ -116,6 +121,7 @@ class ItemCapture:
             error=data.get("error"),
             duration=float(data.get("duration", 0.0)),
             errors=dict(data.get("errors", {})),
+            auto=bool(data.get("auto", False)),
         )
 
 
@@ -137,7 +143,8 @@ class DeviceCapture:
     skipped: list[str] = field(default_factory=list)
 
     def _items(self) -> list[ItemCapture]:
-        items = [*self.features.values(), *self.commands.values()]
+        """Requested items (automatically learned models are not counted)."""
+        items = [*(f for f in self.features.values() if not f.auto), *self.commands.values()]
         return [*items, self.backup] if self.backup is not None else items
 
     @property
@@ -247,6 +254,23 @@ class Snapshot:
     discovery: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: device -> capability -> {state, level, source, evidence}
     capabilities: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # ---- 0.3.1 (additive manifest keys; older netfish versions ignore them) ---- #
+    #: ID of the collection run that produced this snapshot (a resume adds runs)
+    run_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    #: device -> collection plan (see netfish.collection.plan)
+    plans: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: device -> RAW evidence records (no output text; see collection.context)
+    evidence: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    #: device -> feature -> model metadata (schema version, completeness, evidence)
+    models: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    #: device -> command -> parser selection outcome
+    parsing: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    #: device -> command -> parsed data of raw commands (features keep theirs)
+    parsed: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: collection settings reusable by POST (never credentials)
+    collection: dict[str, Any] = field(default_factory=dict)
+    #: collection attempts (initial run, retries, resumes)
+    attempts: list[dict[str, Any]] = field(default_factory=list)
     #: set by :meth:`load`
     integrity: IntegrityReport | None = None
 
@@ -353,7 +377,7 @@ class Snapshot:
     def _write(self, root: Path) -> None:
         recs = self.records()
         devices = sorted(set(recs) | set(self.features) | set(self.commands) | set(self.errors)
-                         | set(self.raw) | set(self.backups))
+                         | set(self.raw) | set(self.backups) | set(self.parsed))
         dev_dirs = _unique_names(devices)
         layout: dict[str, Any] = {}
         for dev in devices:
@@ -373,6 +397,13 @@ class Snapshot:
                 _write_text(ddir / "raw" / raw_files[cmd], out)
             layout[dev] = {"dir": dev_dirs[dev], "features": feat_files, "commands": cmd_files,
                            "raw": raw_files}
+            parsed = self.parsed.get(dev, {})
+            if parsed:
+                parsed_files = {c: f[:-4] + ".json" for c, f in _unique_files(list(parsed)).items()}
+                for cmd, data in parsed.items():
+                    _write_text(ddir / "parsed" / parsed_files[cmd],
+                                json.dumps(data, indent=2, ensure_ascii=False, default=str))
+                layout[dev]["parsed"] = parsed_files
             if dev in self.backups:
                 _write_text(ddir / "backup" / "running-config.txt", self.backups[dev])
                 layout[dev]["backup"] = "backup/running-config.txt"
@@ -391,6 +422,13 @@ class Snapshot:
             "discovery": self.discovery,
             "capabilities": self.capabilities,
             "captures": {d: r.to_dict() for d, r in sorted(recs.items())},
+            "run_id": self.run_id,
+            "plans": self.plans,
+            "evidence": self.evidence,
+            "models": self.models,
+            "parsing": self.parsing,
+            "collection": self.collection,
+            "attempts": self.attempts,
             "layout": layout,
             # 0.1.x compatible keys
             "devices": devices,
@@ -490,6 +528,13 @@ class Snapshot:
             capabilities=dict(manifest.get("capabilities") or {}),
             captures={d: DeviceCapture.from_dict(d, r)
                       for d, r in manifest.get("captures", {}).items()},
+            run_id=str(manifest.get("run_id") or ""),
+            plans=dict(manifest.get("plans") or {}),
+            evidence=dict(manifest.get("evidence") or {}),
+            models=dict(manifest.get("models") or {}),
+            parsing=dict(manifest.get("parsing") or {}),
+            collection=dict(manifest.get("collection") or {}),
+            attempts=list(manifest.get("attempts") or []),
         )
         for dev, lay in manifest.get("layout", {}).items():
             ddir = ensure_within(root, root / lay["dir"])
@@ -505,6 +550,9 @@ class Snapshot:
                 snap.raw.setdefault(dev, {})[cmd] = _read_raw(p)
             if lay.get("backup"):
                 snap.backups[dev] = _read_raw(ensure_within(root, ddir / lay["backup"]))
+            for cmd, fname in (lay.get("parsed") or {}).items():
+                p = ensure_within(root, ddir / "parsed" / fname)
+                snap.parsed.setdefault(dev, {})[cmd] = json.loads(p.read_text(encoding="utf-8"))
         return snap
 
 
@@ -564,6 +612,14 @@ def take_snapshot(
     command_timeout: float | None = None,
     backup_timeout: float | None = None,
     detect_capabilities: bool | None = None,
+    progress: Any = None,
+    auto_learn: bool = True,
+    command_retries: int = 0,
+    parse_commands: bool = True,
+    registry: Any = None,
+    on_device_done: Callable[[Snapshot, str], None] | None = None,
+    collection_settings: Mapping[str, Any] | None = None,
+    phase: str | None = None,
 ) -> Snapshot:
     """Learn ``features`` and capture ``commands`` on one or more devices, in parallel.
 
@@ -592,9 +648,30 @@ def take_snapshot(
     ``retries`` reconnects after a connection error or timeout, waiting
     ``backoff * 2**attempt`` seconds (capped at 30 s). Authentication errors are
     never retried, so accounts are not locked out.
+
+    0.3.1 (Collect Once - Parse Once - Learn Once):
+
+    * a :class:`~netfish.collection.plan.CollectionPlan` is built per device and
+      stored in :attr:`Snapshot.plans`;
+    * every command runs **once** per device and cycle, even when several
+      features, profile entries, capability checks or custom commands ask for it
+      (or for an equivalent spelling); the RAW evidence records (time, duration,
+      status, SHA-256) are stored in :attr:`Snapshot.evidence`;
+    * ``auto_learn`` builds the learn models whose commands were all collected
+      even if they were not requested (marked ``auto``; they never lower the
+      capture status);
+    * ``parse_commands`` runs automatic parser selection on raw commands and
+      stores the outcome (:attr:`Snapshot.parsing`) and data (:attr:`Snapshot.parsed`);
+    * ``command_retries`` re-runs a command that timed out (default 0);
+    * ``progress`` receives :mod:`netfish.collection.progress` events;
+    * ``on_device_done(snapshot, device)`` is called after each device (checkpoints).
     """
     from concurrent.futures import ThreadPoolExecutor
 
+    from .collection.context import CollectionContext
+    from .collection.plan import PlanItem, build_plan
+    from .collection.registry import detect_features, get_registry
+    from .collection.status import CommandStatus
     from .device import Device
     from .ops import get_feature
     from .profiles import load_profile
@@ -603,6 +680,7 @@ def take_snapshot(
         raise ValueError("workers must be >= 1")
     if retries < 0:
         raise ValueError("retries must be >= 0")
+    reg = registry or get_registry()
     prof = load_profile(profile) if isinstance(profile, str) else profile
     devices = [target] if isinstance(target, Device) else list(target)
     user_feats = list(dict.fromkeys(features))
@@ -614,6 +692,7 @@ def take_snapshot(
     user_cmds = list(dict.fromkeys(commands))
     do_backup = bool(prof.backup) if backup is None and prof else bool(backup)
     expected_cmds = list(dict.fromkeys([*user_cmds, *(prof.all_commands() if prof else [])]))
+    phase_name = phase or label or ""
     snap = Snapshot(change_id=change_id, profile=prof.name if prof else None, label=label,
                     expected_devices=[d.name for d in devices],
                     expected_features=feats, expected_commands=expected_cmds)
@@ -622,8 +701,18 @@ def take_snapshot(
         snap.evidence_only = sorted(set(prof.all_commands()) - compared - set(user_cmds))
     for f in feats:
         snap.excludes[f] = list(get_feature(f).diff_exclude)
+    snap.collection = {
+        **dict(collection_settings or {}),
+        "profile": (collection_settings or {}).get("profile") or (prof.name if prof else None),
+        "features": user_feats, "commands": user_cmds, "backup": do_backup,
+        "command_timeout": command_timeout, "backup_timeout": backup_timeout,
+        "retries": retries, "command_retries": command_retries, "workers": workers,
+        "auto_learn": auto_learn, "change_id": change_id}
     lock = threading.Lock()
     started = time.perf_counter()
+    started_at = _now()
+    if progress is not None:
+        progress.event("start", devices=len(devices))
 
     def plan(dev: Device, caps: Mapping[str, Any] | None = None
              ) -> tuple[list[str], list[tuple[str, bool]], list[str]]:
@@ -659,6 +748,45 @@ def take_snapshot(
                 skipped.append(f"command {item.command!r}: {decision}")
         return dev_feats, dev_cmds, skipped
 
+    def collection_plan(dev: Device, dev_feats: list[str], caps: Mapping[str, Any] | None,
+                        backup_cmd: str | None) -> Any:
+        use_prof = prof if prof is not None and not (
+            prof.platforms and dev.os not in prof.platforms) else None
+        return build_plan(
+            dev.name, dev.os, features=dev_feats,
+            optional_features=optional_feats & set(dev_feats), commands=user_cmds,
+            profile=use_prof, backup_command=backup_cmd,
+            decide=lambda item: select_command(item, dev, caps or {}), registry=reg,
+            capabilities_known=bool(caps))
+
+    def finish_plan(cplan: Any, ctx: Any, reason: str) -> None:
+        for item in cplan.items:
+            r = ctx.records.get(item.key) if ctx is not None else None
+            if r is not None:
+                item.status, item.executed, item.attempts = r.status, r.executed, r.attempts
+                item.duration, item.started_at = r.duration, r.started_at
+                item.checksum, item.error = r.checksum, r.error
+                for spelled in r.served:
+                    if spelled not in item.requested:
+                        item.requested.append(spelled)
+            elif item.decision == "NOT_APPLICABLE":
+                item.status = CommandStatus.NOT_APPLICABLE
+            elif item.decision == "RUN":
+                item.status, item.error = CommandStatus.SKIPPED, reason
+            else:
+                item.status = CommandStatus.SKIPPED
+        if ctx is not None:
+            planned = {i.key for i in cplan.items}
+            for r in ctx.records.values():
+                if r.key in planned:
+                    continue
+                cplan.items.append(PlanItem(
+                    key=r.key, command=r.executed, requested=list(r.served),
+                    sources=["capabilities"], required=False, status=r.status,
+                    executed=r.executed, attempts=r.attempts, duration=r.duration,
+                    started_at=r.started_at, checksum=r.checksum, error=r.error,
+                    sensitive=r.sensitive))
+
     def work(dev: Device) -> None:
         t0 = time.perf_counter()
         with lock:
@@ -666,21 +794,35 @@ def take_snapshot(
                 snap.discovery[dev.name] = dict(dev.discovery)
             if dev.identity:
                 snap.identities[dev.name] = dict(dev.identity)
+        if progress is not None:
+            progress.event("device_start", device=dev.name)
+        backup_cmd = BACKUP_COMMANDS.get(dev.os) if do_backup else None
         if dev.discovery_error is not None:
             status, message = dev.discovery_error
             rec = DeviceCapture(name=dev.name, os=dev.os, connect_status=status,
                                 error=message, duration=time.perf_counter() - t0)
+            cplan = collection_plan(dev, plan(dev, dev.capabilities)[0], dev.capabilities,
+                                    backup_cmd)
+            finish_plan(cplan, None, f"not collected: discovery {status.value}")
             with lock:
                 snap.captures[dev.name] = rec
                 snap.errors[dev.name] = {"connect": message}
+                snap.plans[dev.name] = cplan.to_dict()
+            _done(dev.name, False)
             return
         dev_feats, dev_cmds, skipped = plan(dev, dev.capabilities)
+        cplan = collection_plan(dev, dev_feats, dev.capabilities, backup_cmd)
         rec = DeviceCapture(name=dev.name, os=dev.os, skipped=skipped)
         feat_data: dict[str, dict[str, Any]] = {}
         cmd_data: dict[str, str] = {}
         raw_data: dict[str, str] = {}
         errors: dict[str, str] = {}
-        backup_cmd = BACKUP_COMMANDS.get(dev.os) if do_backup else None
+        models: dict[str, dict[str, Any]] = {}
+        parsing: dict[str, dict[str, Any]] = {}
+        parsed: dict[str, Any] = {}
+        ctx = CollectionContext(dev.name, dev.os, run_id=snap.run_id,
+                                snapshot_id=snap.snapshot_id, phase=phase_name, registry=reg,
+                                progress=progress, command_retries=command_retries)
         if do_backup and backup_cmd is None:
             rec.skipped.append(f"backup: no running-config command known for {dev.os}")
         try:
@@ -697,49 +839,101 @@ def take_snapshot(
                 rec.commands[c] = ItemCapture(rec.connect_status, not_collected)
             if backup_cmd:
                 rec.backup = ItemCapture(rec.connect_status, not_collected)
+            finish_plan(cplan, None, not_collected)
         else:
             timeout_kw = getattr(dev.backend, "timeout_kwarg", None)
             saved_kwargs = dict(dev.command_kwargs)
             if timeout_kw and command_timeout:
                 dev.command_kwargs[timeout_kw] = command_timeout
-            if want_caps:
-                caps = _device_capabilities(dev)
-                with lock:
-                    snap.capabilities[dev.name] = caps
-                dev_feats, dev_cmds, skipped = plan(dev, caps)
-                rec.skipped = skipped
-            for f in dev_feats:
-                item = _learn_feature(dev, f, feat_data, errors, raw_data)
-                if f in optional_feats and item.status in (*COMMAND_REJECTIONS,
-                                                           CaptureStatus.MISSING_DATA):
-                    errors.pop(f, None)
-                    rec.skipped.append(f"feature {f}: not available on the device "
-                                       f"(optional, {item.status.value})")
-                    continue
-                rec.features[f] = item
-            for c, optional in dev_cmds:
-                item = _run_command(dev, c, cmd_data, errors)
-                # only "the device does not know this command" is skipped; an
-                # authorization or transport error is never hidden as a skip
-                if optional and item.status in COMMAND_REJECTIONS:
-                    cmd_data.pop(c, None)
-                    errors.pop(c, None)
-                    rec.skipped.append(f"command {c!r}: rejected by the device (optional)")
-                    continue
-                rec.commands[c] = item
-            if backup_cmd:
-                backup_out: dict[str, str] = {}
-                extra = {timeout_kw: backup_timeout} if timeout_kw and backup_timeout else {}
-                rec.backup = _run_command(dev, backup_cmd, backup_out, errors, **extra)
-                if rec.backup.ok:
+            dev.collection = ctx
+            try:
+                if want_caps:
+                    if progress is not None and not dev.capabilities:
+                        from .capabilities.registry import rules_for
+
+                        progress.event("plan", device=dev.name,
+                                       commands=len(rules_for(dev.os)))
+                    caps = _device_capabilities(dev)
                     with lock:
-                        snap.backups[dev.name] = backup_out[backup_cmd]
-                elif backup_cmd in errors:
-                    errors["backup"] = errors.pop(backup_cmd)
-            dev.command_kwargs = saved_kwargs
+                        snap.capabilities[dev.name] = caps
+                    dev_feats, dev_cmds, skipped = plan(dev, caps)
+                    rec.skipped = skipped
+                    cplan = collection_plan(dev, dev_feats, caps, backup_cmd)
+                if progress is not None:
+                    pending = sum(1 for i in cplan.to_run() if i.key not in ctx.records)
+                    progress.event("plan", device=dev.name, commands=pending,
+                                   models=len(dev_feats))
+                for f in dev_feats:
+                    item = _learn_feature(dev, f, feat_data, errors, raw_data, models, ctx)
+                    if progress is not None:
+                        progress.event("model", device=dev.name, feature=f, ok=item.ok)
+                    if f in optional_feats and item.status in (*COMMAND_REJECTIONS,
+                                                               CaptureStatus.MISSING_DATA):
+                        errors.pop(f, None)
+                        models.pop(f, None)
+                        rec.skipped.append(f"feature {f}: not available on the device "
+                                           f"(optional, {item.status.value})")
+                        continue
+                    rec.features[f] = item
+                for c, optional in dev_cmds:
+                    if backup_cmd and reg.equivalent(dev.os, c, backup_cmd):
+                        rec.skipped.append(f"command {c!r}: stored only as the configuration "
+                                           "backup (sensitive)")
+                        continue
+                    item = _run_command(dev, c, cmd_data, errors)
+                    # only "the device does not know this command" is skipped; an
+                    # authorization or transport error is never hidden as a skip
+                    if optional and item.status in COMMAND_REJECTIONS:
+                        cmd_data.pop(c, None)
+                        errors.pop(c, None)
+                        rec.skipped.append(f"command {c!r}: rejected by the device (optional)")
+                        continue
+                    rec.commands[c] = item
+                if backup_cmd:
+                    backup_out: dict[str, str] = {}
+                    extra = {timeout_kw: backup_timeout} if timeout_kw and backup_timeout \
+                        else {}
+                    rec.backup = _run_command(dev, backup_cmd, backup_out, errors, **extra)
+                    if rec.backup.ok:
+                        with lock:
+                            snap.backups[dev.name] = backup_out[backup_cmd]
+                    elif backup_cmd in errors:
+                        errors["backup"] = errors.pop(backup_cmd)
+                if auto_learn:
+                    _auto_learn(dev, ctx, rec, feat_data, raw_data, models, cplan,
+                                detect_features, progress)
+                if parse_commands:
+                    _parse_commands(ctx, rec, cmd_data, parsing, parsed, progress)
+                for obj_notes in models.values():
+                    for cmd, note in (obj_notes.pop("_notes", None) or {}).items():
+                        parsing.setdefault(cmd, note)
+            finally:
+                dev.collection = None
+                dev.command_kwargs = saved_kwargs
+            # outputs read only by capability detection are kept as evidence
+            stored = set(raw_data) | set(cmd_data)
+            for r in ctx.records.values():
+                if r.output is None:
+                    continue
+                if r.sensitive:
+                    r.stored_as = "backup" if backup_cmd and dev.name in snap.backups and \
+                        reg.equivalent(dev.os, r.executed, backup_cmd) else None
+                    continue
+                names = {r.executed, *r.served}
+                if names & set(cmd_data):
+                    r.stored_as = "commands"
+                elif names & set(raw_data):
+                    r.stored_as = "raw"
+                elif r.executed not in stored:
+                    raw_data[r.executed] = r.output
+                    r.stored_as = "raw"
+            finish_plan(cplan, ctx, "not executed (dropped by the plan or optional)")
         rec.duration = time.perf_counter() - t0
         with lock:
             snap.captures[dev.name] = rec
+            snap.plans[dev.name] = cplan.to_dict()
+            if ctx.records:
+                snap.evidence[dev.name] = ctx.evidence()
             if feat_data:
                 snap.features[dev.name] = feat_data
             if cmd_data:
@@ -748,12 +942,94 @@ def take_snapshot(
                 snap.raw[dev.name] = raw_data
             if errors:
                 snap.errors[dev.name] = errors
+            if models:
+                snap.models[dev.name] = models
+            if parsing:
+                snap.parsing[dev.name] = parsing
+            if parsed:
+                snap.parsed[dev.name] = parsed
+        _done(dev.name, rec.connected and rec.status.ok)
+
+    def _done(name: str, ok: bool) -> None:
+        if progress is not None:
+            progress.event("device_done", device=name, ok=ok)
+        if on_device_done is not None:
+            try:
+                on_device_done(snap, name)
+            except Exception:  # a checkpoint failure must not lose the collection
+                log.exception("%s: on_device_done callback failed", name)
 
     if devices:
         with ThreadPoolExecutor(max_workers=min(workers, len(devices))) as pool:
             list(pool.map(work, devices))
     snap.duration = time.perf_counter() - started
+    snap.attempts.append({"run_id": snap.run_id, "kind": "initial", "phase": phase_name,
+                          "started_at": started_at, "finished_at": _now(),
+                          "devices": [d.name for d in devices]})
     return snap
+
+
+def _auto_learn(dev: Device, ctx: Any, rec: DeviceCapture, feat_data: dict[str, Any],
+                raw_data: dict[str, str], models: dict[str, Any], cplan: Any,
+                detect: Any, progress: Any) -> None:
+    """Learn Once: build the models whose commands were all collected anyway."""
+    from .ops import get_feature
+
+    ok_records = [r for r in ctx.records.values()
+                  if r.output is not None and r.status.ok and not r.sensitive]
+    names = [n for r in ok_records for n in (r.executed, *r.served)]
+    for feat, info in detect(dev.os, names, registry=ctx.registry).items():
+        if feat in rec.features or feat in feat_data:
+            continue
+        if not info["complete"]:
+            cplan.skipped.append(f"auto-learn {feat}: incomplete evidence (missing "
+                                 f"{', '.join(info['missing'])}); model not built")
+            continue
+        outputs = {}
+        for cmd in info["have"]:
+            r = ctx.records.get(ctx.key(cmd))
+            if r is not None and r.output is not None:
+                outputs[cmd] = r.output
+        t0 = time.perf_counter()
+        obj = get_feature(feat)(None, os=dev.os)
+        try:
+            obj.learn(outputs=outputs, context=ctx)
+        except Exception as exc:
+            cplan.skipped.append(f"auto-learn {feat}: not built ({type(exc).__name__}: {exc})")
+            continue
+        feat_data[feat] = obj.info
+        raw_data.update(obj.outputs)
+        rec.features[feat] = ItemCapture(
+            CaptureStatus.PARTIAL if obj.errors else CaptureStatus.SUCCESS,
+            duration=time.perf_counter() - t0, errors=dict(obj.errors), auto=True)
+        models[feat] = obj.model_meta(_evidence_of(ctx), auto=True)
+        if progress is not None:
+            progress.event("model", device=dev.name, feature=feat, ok=True, auto=True)
+
+
+def _parse_commands(ctx: Any, rec: DeviceCapture, cmd_data: Mapping[str, str],
+                    parsing: dict[str, Any], parsed: dict[str, Any], progress: Any) -> None:
+    """Parse Once: automatic parser selection for the raw commands."""
+    todo = [c for c in cmd_data if c in rec.commands and rec.commands[c].ok]
+    if progress is not None and todo:
+        progress.event("parse_planned", device=ctx.device, count=len(todo))
+    for cmd in todo:
+        outcome = ctx.parse(cmd, cmd_data[cmd])
+        parsing[cmd] = outcome.to_dict()
+        if outcome.status.has_data and outcome.data is not None:
+            parsed[cmd] = outcome.data
+
+
+def _evidence_of(ctx: Any) -> dict[str, dict[str, Any]]:
+    """command spelling -> evidence record (dict) for model metadata."""
+    out: dict[str, dict[str, Any]] = {}
+    if ctx is None:
+        return out
+    for r in ctx.records.values():
+        data = r.to_dict()
+        for name in (r.executed, *r.served):
+            out[name] = data
+    return out
 
 
 def select_command(item: Any, dev: Device, caps: Mapping[str, Any]) -> str | None:
@@ -826,7 +1102,8 @@ def _connect_with_retries(dev: Device, retries: int, backoff: float) -> None:
 
 
 def _learn_feature(dev: Device, feature: str, out: dict[str, dict[str, Any]],
-                   errors: dict[str, str], raw: dict[str, str] | None = None) -> ItemCapture:
+                   errors: dict[str, str], raw: dict[str, str] | None = None,
+                   models: dict[str, Any] | None = None, ctx: Any = None) -> ItemCapture:
     from .ops import get_feature
 
     t0 = time.perf_counter()
@@ -848,6 +1125,8 @@ def _learn_feature(dev: Device, feature: str, out: dict[str, dict[str, Any]],
         else:
             status = classify_exception(exc, "feature")
         log.info("%s: feature %s failed (%s): %s", dev.name, feature, status.value, exc)
+        if models is not None and obj is not None:
+            models[feature] = obj.model_meta(_evidence_of(ctx))
         return ItemCapture(status=status, error=msg, duration=time.perf_counter() - t0,
                            errors=dict(obj.errors) if obj is not None else {})
     log.debug("%s: feature %s learned (%d command errors, %.2fs)", dev.name, feature,
@@ -855,6 +1134,8 @@ def _learn_feature(dev: Device, feature: str, out: dict[str, dict[str, Any]],
     out[feature] = obj.info
     for cmd, err in obj.errors.items():
         errors[f"{feature}:{cmd}"] = err
+    if models is not None:
+        models[feature] = obj.model_meta(_evidence_of(ctx))
     return ItemCapture(
         status=CaptureStatus.PARTIAL if obj.errors else CaptureStatus.SUCCESS,
         duration=time.perf_counter() - t0,

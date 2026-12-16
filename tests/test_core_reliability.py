@@ -309,8 +309,9 @@ def test_save_roundtrip_with_metadata(tmp_path: Path) -> None:
     manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["schema_version"] == 2 and manifest["change_id"] == "CHG12345"
     assert manifest["expected"]["devices"] == ["R1", "R2"]
-    assert set(manifest["files"]) == {"R1/interface.json", "R1/commands/show_clock.txt",
-                                      "R1/raw/show_ip_interface_brief.txt"}
+    # 0.3.1: parsed/ files appear only when a parser (e.g. NTC templates) exists
+    assert {f for f in manifest["files"] if "/parsed/" not in f} == {
+        "R1/interface.json", "R1/commands/show_clock.txt", "R1/raw/show_ip_interface_brief.txt"}
     assert manifest["captures"]["R2"]["connect_status"] == "CONNECTION_ERROR"
     loaded = Snapshot.load(path)
     assert loaded.integrity is not None and loaded.integrity.verified
