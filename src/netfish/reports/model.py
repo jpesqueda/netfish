@@ -343,7 +343,7 @@ def _tree(pre: Snapshot | None, post: Snapshot, comp: ComparisonReport | None,
         assert rec is not None
         connect = [] if rec.connected else [_cap_result(rec.connect_status.value).value]
         conn_results = [r["status"] for r in dev_results if r.get("feature") == "connect"]
-        status = _worst([*connect, *conn_results, *(f["status"] for f in features),
+        status = _worst([*connect, *conn_results, *(str(f["status"]) for f in features),
                          *(c["status"] for c in commands),
                          *([config["status"]] if config else [])])
         ident = {**(pre.identities.get(dev, {}) if pre is not None else {}),

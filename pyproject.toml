@@ -101,5 +101,5 @@ strict = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["ttp.*", "textfsm.*", "netmiko.*", "nornir.*", "nornir_netmiko.*", "scrapli.*", "keyring.*", "genie.*", "yaml.*", "paramiko.*", "openpyxl", "openpyxl.*"]
+module = ["ttp.*", "textfsm.*", "netmiko.*", "nornir.*", "nornir_netmiko.*", "scrapli.*", "keyring.*", "genie.*", "yaml.*", "paramiko.*", "openpyxl", "openpyxl.*", "ntc_templates", "ntc_templates.*"]
 ignore_missing_imports = true
