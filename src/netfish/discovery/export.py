@@ -34,7 +34,7 @@ SecretSource = Literal["env", "keyring", "ask"]
 SECRET_SOURCES: tuple[str, ...] = ("env", "keyring", "ask")
 
 CSV_COLUMNS = ("hostname", "ip", "port", "vendor", "platform", "model", "family", "version",
-               "serial", "driver", "method", "status")
+               "serial", "driver", "method", "status", "confidence")
 
 
 def device_names(results: Sequence[DiscoveryResult]) -> dict[int, str]:
@@ -76,6 +76,7 @@ def _row(r: DiscoveryResult, name: str | None = None) -> dict[str, Any]:
         "driver": r.driver or "",
         "method": r.method or "",
         "status": r.status.value,
+        "confidence": r.confidence.value,
     }
 
 

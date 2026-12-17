@@ -89,7 +89,9 @@ def test_health_from_lab_snapshot(tmp_path: Path, healthy_r1: Path) -> None:
     assert bgp.status is S.FAIL and "10.0.0.3" in bgp.message
     assert "administratively shut" in bgp.message and "10.0.0.4 (" not in bgp.message
     assert c["routing.ospf_adjacencies"].status is S.PASS
-    assert c["environment.status"].status is S.NOT_ASSESSED
+    # 0.3.1: environment is assessed by the hardware.* checks (not a placeholder)
+    assert "environment.status" not in c
+    assert c["hardware.power_supplies"].status in (S.NOT_ASSESSED, S.NOT_APPLICABLE)
     dev = report.devices[0]
     # a failed critical check cannot be averaged away
     assert dev.status is S.FAIL and dev.score is not None and dev.score <= CRITICAL_CAP

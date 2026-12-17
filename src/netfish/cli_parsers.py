@@ -33,6 +33,14 @@ def add_actions(nsub: Any) -> None:
     a.add_argument("--min-coverage", type=float,
                    help="Exit 1 when the share of parsed commands is below this percent")
 
+    cv = nsub.add_parser("coverage", help="Parser coverage of a snapshot (0.3.1)",
+                         description="What a snapshot parsed: executed vs unsupported "
+                                     "commands, parser outcomes, model completeness, "
+                                     "by platform and by feature")
+    cv.add_argument("--snapshot", "-s", type=Path, required=True, help="Snapshot directory")
+    cv.add_argument("--json", type=Path, help="Write the coverage as JSON")
+    cv.add_argument("--no-verify", action="store_true",
+                    help="Skip the SHA-256 integrity check (not recommended)")
     t = nsub.add_parser("test", help="Parse a saved command output and show the result",
                         description="Run the parser for --os/-c on a text file. Exit 0 when "
                                     "it produced data, 1 when the output is a device error, "
@@ -139,6 +147,46 @@ def _audit_cmd(args: argparse.Namespace) -> int:
     return int(ExitCode.OK)
 
 
+def _coverage_cmd(args: argparse.Namespace) -> int:
+    from .cli import _table
+    from .parsing.coverage import snapshot_coverage
+    from .snapshot import Snapshot
+
+    snap = Snapshot.load(args.snapshot, verify=not args.no_verify)
+    cov = snapshot_coverage(snap)
+    rows = []
+    for dev, d in cov["devices"].items():
+        c = d["counts"]
+        rows.append((dev, d["platform"], str(c.get("executed", 0)),
+                     str(c.get("parse_parsed", 0)), str(c.get("parse_partially_parsed", 0)),
+                     str(c.get("parse_valid_empty", 0)), str(c.get("parse_no_parser", 0)),
+                     str(c.get("parse_parse_error", 0)), str(c.get("parse_raw_only", 0)),
+                     str(c.get("unsupported", 0)), str(c.get("failed", 0)),
+                     "-" if d["parse_coverage"] is None else f"{d['parse_coverage']}%"))
+    _table(("Device", "Platform", "Executed", "Parsed", "Partial", "Valid empty",
+            "No parser", "Parse error", "RAW only", "Unsupported", "Failed", "Coverage"), rows)
+    print()
+    _table(("Platform", "Parsed", "Partial", "Valid empty", "No parser", "Parse error",
+            "RAW only", "Coverage"),
+           [(p, *(str(v[k]) for k in ("PARSED", "PARTIALLY_PARSED", "VALID_EMPTY",
+                                      "NO_PARSER", "PARSE_ERROR", "RAW_ONLY")),
+             "-" if v["coverage"] is None else f"{v['coverage']}%")
+            for p, v in cov["by_platform"].items()])
+    print()
+    _table(("Model", "Complete", "Partial", "Failed", "Empty", "Comparison"),
+           [(f, str(c.get("COMPLETE", 0)), str(c.get("PARTIAL", 0)), str(c.get("FAILED", 0)),
+             str(c.get("EMPTY", 0)), "counter deltas" if c.get("counter_deltas") else
+             "semantic rules" if c.get("semantic_rules") else "plain diff")
+            for f, c in cov["by_feature"].items()])
+    if cov["to_extend"]:
+        print("\n    Where to extend (commands executed without a full parser):")
+        for e in cov["to_extend"][:30]:
+            print(f"      {e['platform']:<8} {e['command']}  ({e['devices']} device(s))")
+    if args.json:
+        args.json.write_text(json.dumps(cov, indent=2, default=str), encoding="utf-8")
+    return int(ExitCode.OK)
+
+
 def _test_cmd(args: argparse.Namespace) -> int:
     from .engine import get_engine
     from .exceptions import ParserNotFoundError
@@ -198,4 +246,6 @@ def _test_cmd(args: argparse.Namespace) -> int:
 def dispatch(args: argparse.Namespace) -> int:
     if args.action == "audit":
         return _audit_cmd(args)
+    if args.action == "coverage":
+        return _coverage_cmd(args)
     return _test_cmd(args)

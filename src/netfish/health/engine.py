@@ -44,16 +44,20 @@ class HealthPolicy:
     cpu_fail: float = 90.0
     memory_warn: float = 80.0
     memory_fail: float = 90.0
+    #: 0.3.1: PoE budget used per module (percent of the available power)
+    poe_warn: float = 80.0
+    poe_fail: float = 95.0
 
     def __post_init__(self) -> None:
-        for name in ("cpu", "memory"):
+        for name in ("cpu", "memory", "poe"):
             warn, fail = getattr(self, f"{name}_warn"), getattr(self, f"{name}_fail")
             if not 0 <= warn <= fail <= 100:
                 raise ValueError(f"{name} thresholds must satisfy 0 <= warn <= fail <= 100")
 
     def to_dict(self) -> dict[str, float]:
         return {"cpu_warn": self.cpu_warn, "cpu_fail": self.cpu_fail,
-                "memory_warn": self.memory_warn, "memory_fail": self.memory_fail}
+                "memory_warn": self.memory_warn, "memory_fail": self.memory_fail,
+                "poe_warn": self.poe_warn, "poe_fail": self.poe_fail}
 
 
 @dataclass
@@ -221,6 +225,31 @@ class _Device:
         if reason:
             return _Source("skipped", detail=reason, name=name)
         return _Source("absent", detail=f"feature {name} not collected", name=name)
+
+    def model(self, name: str) -> _Source:
+        """0.3.1 model ``name``: from the snapshot, else rebuilt offline from the RAW
+        evidence of the same collection (never by querying the device again)."""
+        src = self.feature(name)
+        if src.state in ("ok", "failed", "skipped"):
+            return src
+        from ..exceptions import FeatureNotSupportedError
+        from ..ops import get_feature
+
+        try:
+            cls = get_feature(name)
+            cmds = cls.commands_for(self.os)
+        except FeatureNotSupportedError:
+            return _Source("unsupported", detail=f"no {name} model for {self.os or '?'}",
+                           name=name)
+        raw = self.snap.commands.get(self.name, {})
+        if not all(c in raw for c in cmds):
+            return _Source("absent", detail=f"{name}: {' / '.join(cmds)} not collected",
+                           name=name)
+        try:
+            data = cls(None, os=self.os).learn(outputs={c: raw[c] for c in cmds}).info
+        except Exception as exc:
+            return _Source("failed", detail=f"{name}: {type(exc).__name__}: {exc}", name=name)
+        return _Source("ok", data, name=f"{name} (from RAW evidence)")
 
     def parsed(self, commands: Iterable[str]) -> _Source:
         from ..engine import get_engine
@@ -419,9 +448,237 @@ def _vlans(dev: _Device, policy: HealthPolicy) -> CheckOutcome:
     return _out(S.PASS, f"{len(data)} VLANs active", 0, "vlan")
 
 
+# --------------------------------------------------------------------------- #
+# 0.3.1 checks on the enterprise models. When the data was not collected at all
+# they are NOT_ASSESSED (never UNKNOWN), so snapshots taken with older profiles
+# keep their status; when it was collected and failed they are UNKNOWN.
+# --------------------------------------------------------------------------- #
+def _model(dev: _Device, name: str, what: str) -> tuple[_Source, CheckOutcome | None]:
+    src = dev.model(name)
+    if src.state == "ok":
+        return src, None
+    if src.state in ("absent", "unsupported"):
+        return src, _out(S.NOT_ASSESSED, f"{what}: {src.detail}", source=name)
+    if src.state == "skipped":
+        return src, _out(S.NOT_APPLICABLE, f"{what}: {src.detail}", source=name)
+    return src, _missing(src, what)
+
+
+def _states(entries: Mapping[str, Any], label: str, source: str, *,
+            warn_words: tuple[str, ...] = ()) -> CheckOutcome:
+    """PASS/WARNING/FAIL from ``name -> {state, ok, present}`` entries."""
+    present = {n: e for n, e in entries.items() if isinstance(e, Mapping)
+               and e.get("present") is not False}
+    if not present:
+        return _out(S.NOT_APPLICABLE, f"{label}: none reported", 0, source)
+    warn = sorted(f"{n} ({e.get('state')})" for n, e in present.items()
+                  if any(w in str(e.get("state", "")).lower() for w in warn_words))
+    bad = sorted(f"{n} ({e.get('state')})" for n, e in present.items()
+                 if e.get("ok") is False and f"{n} ({e.get('state')})" not in warn)
+    unknown = sorted(n for n, e in present.items() if e.get("ok") is None and
+                     f"{n} ({e.get('state')})" not in warn)
+    if bad:
+        return _out(S.FAIL, f"{len(bad)} {label} not OK: {', '.join(bad[:10])}", len(bad),
+                    source)
+    if warn:
+        return _out(S.WARNING, f"{len(warn)} {label} in warning: {', '.join(warn[:10])}",
+                    len(warn), source)
+    if unknown:
+        return _out(S.UNKNOWN, f"{label}: state not understood for "
+                               f"{', '.join(unknown[:10])}", source=source)
+    return _out(S.PASS, f"{len(present)} {label} OK", 0, source)
+
+
+@_check("hardware.power_supplies", "hardware", "critical")
+def _psu(dev: _Device, policy: HealthPolicy) -> CheckOutcome:
+    src, miss = _model(dev, "environment", "Power supplies")
+    if miss:
+        return miss
+    return _states(src.data.get("power_supplies") or {}, "power supplies", src.name)
+
+
+@_check("hardware.fans", "hardware", "major")
+def _fans(dev: _Device, policy: HealthPolicy) -> CheckOutcome:
+    src, miss = _model(dev, "environment", "Fans")
+    if miss:
+        return miss
+    return _states(src.data.get("fans") or {}, "fans", src.name)
+
+
+@_check("hardware.temperature", "hardware", "critical")
+def _temperature(dev: _Device, policy: HealthPolicy) -> CheckOutcome:
+    """Uses the device's own state and thresholds: no universal temperature limit."""
+    src, miss = _model(dev, "environment", "Temperature")
+    if miss:
+        return miss
+    entries = {**(src.data.get("temperature") or {}), **(src.data.get("sensors") or {})}
+    return _states(entries, "temperature sensors", src.name,
+                   warn_words=("yellow", "amber", "minor", "warning"))
+
+
+@_check("hardware.stack", "hardware", "critical")
+def _stack(dev: _Device, policy: HealthPolicy) -> CheckOutcome:
+    src, miss = _model(dev, "stack", "Stack")
+    if miss:
+        return miss
+    members = src.data.get("members") or {}
+    if not members:
+        return _out(S.NOT_APPLICABLE, "Stack: no members reported", 0, src.name)
+    bad = sorted(f"{n} ({m.get('state')})" for n, m in members.items()
+                 if str(m.get("state", "")).lower() != "ready")
+    if bad:
+        return _out(S.FAIL, f"{len(bad)} stack member(s) not Ready: {', '.join(bad)}",
+                    len(bad), src.name)
+    roles = sorted(str(m.get("role")) for m in members.values())
+    return _out(S.PASS, f"{len(members)} stack member(s) Ready ({', '.join(roles)})", 0,
+                src.name)
+
+
+_ERROR_COUNTERS = ("in_crc", "in_errors", "out_errors", "in_frame", "in_runts", "in_giants",
+                   "out_collisions", "out_late_collision")
+
+
+_ERROR_TABLE = ("align_err", "fcs_err", "xmit_err", "rcv_err", "undersize", "runts",
+                "giants", "late_col", "excess_col")
+ERROR_COMMANDS = {"ios": ("show interfaces counters errors",),
+                  "iosxe": ("show interfaces counters errors",),
+                  "eos": ("show interfaces counters errors",)}
+
+
+@_check("interfaces.errors", "interfaces", "minor")
+def _intf_errors(dev: _Device, policy: HealthPolicy) -> CheckOutcome:
+    """Cumulative error counters (since the last clear). The change during an activity
+    is judged by the counter delta engine of ``compare``, not here."""
+    src, miss = _model(dev, "interface_counters", "Interface errors")
+    keys: tuple[str, ...] = _ERROR_COUNTERS
+    if miss is not None:
+        alt = dev.parsed(ERROR_COMMANDS.get(dev.os, ()))
+        if alt.state != "ok":
+            return miss
+        src, keys = alt, _ERROR_TABLE
+        src.data = (alt.data or {}).get("interfaces") or {}
+    data: Mapping[str, Any] = src.data or {}
+
+    def total(c: Mapping[str, Any]) -> int:
+        return sum(int(c.get(k) or 0) for k in keys if isinstance(c.get(k), int))
+
+    def detail(c: Mapping[str, Any]) -> str:
+        return ", ".join(f"{k} {c[k]}" for k in keys
+                         if isinstance(c.get(k), int) and c[k] > 0)
+
+    with_errors = sorted((n, detail(c)) for n, c in data.items()
+                         if isinstance(c, Mapping) and total(c) > 0)
+    if not with_errors:
+        return _out(S.PASS, f"{len(data)} interfaces without error counters", 0, src.name)
+    shown = "; ".join(f"{n} ({v})" for n, v in with_errors[:10])
+    return _out(S.WARNING, f"{len(with_errors)} interface(s) with error counters since the "
+                           f"last clear: {shown}", len(with_errors), src.name)
+
+
+@_check("interfaces.flapping", "interfaces", "minor")
+def _flapping(dev: _Device, policy: HealthPolicy) -> CheckOutcome:
+    return _out(S.NOT_ASSESSED, "Interface flapping: a single snapshot has no reliable "
+                                "evidence (compare PRE/POST or review 'show logging')")
+
+
+@_check("interfaces.optics", "interfaces", "major")
+def _optics(dev: _Device, policy: HealthPolicy) -> CheckOutcome:
+    """Each module's own alarm/warning thresholds; no universal optical limits."""
+    src, miss = _model(dev, "transceiver", "Optics")
+    if miss:
+        return miss
+    alarms: list[str] = []
+    warns: list[str] = []
+    for name, metrics in (src.data or {}).items():
+        for metric, m in (metrics or {}).items():
+            flag = (m or {}).get("flag") if isinstance(m, Mapping) else None
+            if flag:
+                (alarms if "alarm" in flag else warns).append(f"{name} {metric} ({flag})")
+    if alarms:
+        return _out(S.FAIL, f"optical alarms: {', '.join(alarms[:10])}", len(alarms), src.name)
+    if warns:
+        return _out(S.WARNING, f"optical warnings: {', '.join(warns[:10])}", len(warns),
+                    src.name)
+    if not src.data:
+        return _out(S.NOT_APPLICABLE, "Optics: no DOM-capable transceivers reported", 0,
+                    src.name)
+    return _out(S.PASS, f"{len(src.data)} transceiver(s) within their thresholds", 0,
+                src.name)
+
+
+@_check("l2.stp", "l2", "major")
+def _stp(dev: _Device, policy: HealthPolicy) -> CheckOutcome:
+    src, miss = _model(dev, "stp", "STP")
+    if miss:
+        return miss
+    vlans = src.data.get("vlans") or {}
+    if not vlans:
+        return _out(S.NOT_APPLICABLE, "STP: no instances", 0, src.name)
+    stuck = sorted(v for v, d in vlans.items() if isinstance(d.get("active"), int)
+                   and d["active"] > 0 and not d.get("forwarding"))
+    if stuck:
+        return _out(S.WARNING, f"STP instances without forwarding ports: {', '.join(stuck)}",
+                    len(stuck), src.name)
+    return _out(S.PASS, f"{len(vlans)} STP instance(s) ({src.data.get('mode', '?')})", 0,
+                src.name)
+
+
+@_check("l2.etherchannel", "l2", "major")
+def _etherchannel(dev: _Device, policy: HealthPolicy) -> CheckOutcome:
+    src, miss = _model(dev, "etherchannel", "EtherChannel")
+    if miss:
+        return miss
+    pos = src.data or {}
+    if not pos:
+        return _out(S.NOT_APPLICABLE, "EtherChannel: none configured", 0, src.name)
+    down = sorted(p for p, d in pos.items() if str(d.get("status", "")).lower() != "up")
+    loose = sorted(f"{p}/{m}" for p, d in pos.items()
+                   for m, md in (d.get("members") or {}).items() if not md.get("bundled"))
+    if down:
+        return _out(S.FAIL, f"port-channel(s) down: {', '.join(down)}", len(down), src.name)
+    if loose:
+        return _out(S.WARNING, f"members not bundled: {', '.join(loose[:10])}", len(loose),
+                    src.name)
+    return _out(S.PASS, f"{len(pos)} port-channel(s) up, all members bundled", 0, src.name)
+
+
+@_check("system.ntp", "system", "minor")
+def _ntp(dev: _Device, policy: HealthPolicy) -> CheckOutcome:
+    src, miss = _model(dev, "ntp", "NTP")
+    if miss:
+        return miss
+    sync = (src.data or {}).get("synchronized")
+    if sync is True:
+        return _out(S.PASS, f"NTP synchronized (stratum {src.data.get('stratum')}, "
+                            f"reference {src.data.get('reference')})", 0, src.name)
+    if sync is False:
+        return _out(S.WARNING, "NTP not synchronized", 1, src.name)
+    return _out(S.UNKNOWN, "NTP: synchronization state not reported", source=src.name)
+
+
+@_check("poe.budget", "poe", "minor")
+def _poe(dev: _Device, policy: HealthPolicy) -> CheckOutcome:
+    src, miss = _model(dev, "poe", "PoE")
+    if miss:
+        return miss
+    faults = sorted(n for n, i in (src.data.get("interfaces") or {}).items()
+                    if str(i.get("oper", "")).lower() in ("faulty", "fault", "power-deny"))
+    worst_pct, where = 0.0, ""
+    for mod, m in (src.data.get("modules") or {}).items():
+        avail, used = m.get("available_w"), m.get("used_w")
+        if avail and used is not None and avail > 0 and 100.0 * used / avail >= worst_pct:
+            worst_pct, where = 100.0 * used / avail, mod
+    if faults:
+        return _out(S.FAIL, f"PoE faults on {', '.join(faults[:10])}", len(faults), src.name)
+    if not src.data.get("modules"):
+        return _out(S.NOT_APPLICABLE, "PoE: no power budget reported", source=src.name)
+    out = _threshold(worst_pct, policy.poe_warn, policy.poe_fail,
+                     f"PoE budget used (module {where})", src.name)
+    return out
+
+
 #: functions Netfish collects in the health profile but cannot assess yet
 NOT_ASSESSED_YET = {
-    "environment": "no parser for the environment commands yet (raw output saved)",
     "logs": "no log analysis yet (raw output saved)",
 }
 

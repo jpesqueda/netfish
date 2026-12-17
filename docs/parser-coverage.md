@@ -53,3 +53,56 @@ Runs the parser on a saved output and prints the parsed data.
 Each has a golden test in `tests/fixtures/<os>/<command>/`. To add a parser, add a
 module under `src/netfish/parsers/<os>/` and a golden case folder with `input.txt` and
 `expected.json`.
+
+## Parser selection (0.3.1)
+
+Every executed command goes through the parser selector, in this order (change it with
+`--parser-order` or `NETFISH_PARSER_ORDER`):
+
+1. `native` - parsers shipped with netfish;
+2. `plugin` - third-party parsers registered with the `netfish.parsers` entry point;
+3. `ntc` - NTC TextFSM templates (`netfish[ntc]`), stored as `{"rows": [...]}`;
+4. `genie` - Genie parser library without pyATS (`netfish[genie]`);
+5. RAW - no parser: kept and compared as text, never presented as parsed.
+
+Learn models use only the schema-compatible candidates (`native`, `plugin`, `genie`).
+
+| Status | Meaning |
+|---|---|
+| `PARSED` | a parser produced data (table outputs: at least 60 % of the rows found, heuristic) |
+| `PARTIALLY_PARSED` | data, but rows of the output are missing from it, or no entries in a long output |
+| `VALID_EMPTY` | the output has no data lines and a parser recognized it, or the device says the feature is not enabled (`% BGP not active`, ...) |
+| `NO_PARSER` | no candidate for this platform and command |
+| `PARSE_ERROR` | candidates exist and all failed on an output with data |
+| `RAW_ONLY` | sensitive or declared RAW-only in the command registry (`show running-config`, `show logging`) |
+
+A command the device **rejects** (`% Invalid input`) is `UNSUPPORTED` at collection
+level and is counted apart: it is never a parse error.
+
+## `netfish parsers coverage --snapshot` (0.3.1)
+
+What a saved snapshot actually parsed: per device and platform, executed vs unsupported
+vs failed commands, the parser outcomes above, model completeness, which models are
+compared with semantic rules / counter deltas / plain diff, and a "where to extend" list.
+`--json FILE` writes it as JSON. It also appears in the HTML/Excel reports.
+
+## Coverage matrix: enterprise profile on the synthetic C9300 lab
+
+Real result of `netfish parsers coverage -s` on a PRE of `examples/lab`
+(`--profile enterprise`, 58 commands executed, 1 rejected by the device):
+
+| Outcome | Commands |
+|---|---|
+| PARSED | 45 |
+| PARTIALLY_PARSED | 2 (`show interfaces counters` - NTC template, `show spanning-tree detail` - NTC template) |
+| VALID_EMPTY | 4 (`show ip bgp summary` with BGP not active, empty OSPF outputs, ...) |
+| NO_PARSER | 5 (`show ip protocols`, `show lacp neighbor`, `show lacp internal`, `show ntp associations`, `show switch stack-ports summary`) |
+| PARSE_ERROR | 1 (`show license summary`: the NTC template does not match the 17.x layout of the sample) |
+| RAW_ONLY | 1 (`show logging`; `show running-config` is the backup) |
+| UNSUPPORTED | 1 (`show stackwise-virtual` capability probe on a C9300) |
+| Parse coverage | 86 % |
+
+All 30 learn models of the profile were built COMPLETE on this lab. These numbers come
+from **synthetic** outputs (see `tests/fixtures/iosxe/SYNTHETIC.md`); a real device can
+print variants the samples do not cover. Run `netfish parsers coverage -s` on your own
+snapshots to see the real coverage.

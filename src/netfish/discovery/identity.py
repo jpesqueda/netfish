@@ -33,10 +33,13 @@ def _parse(platform: str, command: str, output: str) -> dict[str, Any]:
 def _cisco_ios(out: str) -> dict[str, Any]:
     v = _parse("iosxe", "show version", out).get("version", {})
     model = v.get("chassis") or v.get("rtr_type")
+    stack = {str(n): m["system_sn"] for n, m in (v.get("switch_num") or {}).items()
+             if m.get("system_sn")}
     return {"hostname": v.get("hostname"), "software_version": v.get("version"),
             "model": model, "serial_number": v.get("chassis_sn"),
             "system_image": v.get("system_image"), "uptime": v.get("uptime"),
-            "chassis": model}
+            "chassis": model, "stack_serials": stack or None,
+            "stack_members": len(v.get("switch_num") or {}) or None}
 
 
 def _nxos(out: str) -> dict[str, Any]:

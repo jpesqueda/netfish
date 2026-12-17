@@ -1,0 +1,9 @@
+IP routing table name is default (0x0)
+IP routing table maximum-paths is 32
+Route Source    Networks    Subnets     Replicates  Overhead    Memory (bytes)
+application     0           0           0           0           0
+connected       0           2           0           192         608
+static          0           0           0           0           0
+eigrp 100       1           2           0           288         912
+internal        2                                               1248
+Total           3           4           0           480         2768

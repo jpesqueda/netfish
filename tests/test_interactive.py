@@ -100,7 +100,7 @@ def test_pre_post_compare_flow_with_mock_lab(tmp_path: Path,
 def test_pre_modify_options(tmp_path: Path) -> None:
     c = Collect(source=Source("host", "192.0.2.1"), username="admin")
     ui, _, _ = make_ui(["interface bgp", "scrapli", "5", "10", "60", "120", "0", "y",
-                        "refresh"])
+                        "refresh", "y", "n", "2"])
     from netfish.interactive.app import _advanced
 
     _advanced(ui, c)
@@ -111,6 +111,8 @@ def test_pre_modify_options(tmp_path: Path) -> None:
                         ("--timeout", "60"), ("--backup-timeout", "120"), ("--retries", "0")):
         assert argv[argv.index(flag) + 1] == value
     assert "--timestamp" in argv and "--refresh" in argv and "--overwrite" not in argv
+    assert "--discover" in argv and "--no-auto-learn" in argv
+    assert argv[argv.index("--command-retries") + 1] == "2"
 
 
 def test_password_never_in_argv_and_env_restored(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -304,3 +306,62 @@ def test_menus_build_the_cli_commands(tmp_path: Path, recorder: list[list[str]])
     assert sum(c.startswith("golden delete") for c in cmds) == 1  # "n" deleted nothing
     assert (tmp_path / "exp" / "Inventory.csv").is_file()
     assert "C9300" in out.getvalue()
+
+
+# --------------------------------------------------------------------------- #
+# 0.3.1: plan preview, PRE reuse from the manifest, coverage, detection
+# --------------------------------------------------------------------------- #
+def test_post_reuses_pre_settings_stored_in_manifest(tmp_path: Path,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    code = main(["pre", "-t", str(LAB / "testbed_enterprise.yaml"), "--profile", "enterprise",
+                 "-o", str(tmp_path), "--no-progress"])
+    assert code == 0
+    # a new interactive session: nothing in memory, only the PRE manifest
+    ui, _, script = make_ui(["2", "y", "n", "y"])
+    run(ui)
+    assert any("Reuse PRE settings stored in the snapshot" in p for p in script.prompts)
+    assert (tmp_path / "Post_Checks" / "manifest.json").is_file()
+
+
+def test_pre_plan_preview_runs_dry_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[list[str]] = []
+
+    def fake_main(argv: list[str]) -> int:
+        seen.append(list(argv))
+        return 0
+
+    monkeypatch.setattr("netfish.cli.main", fake_main)
+    tb = str(LAB / "testbed_enterprise.yaml")
+    # source testbed, platform auto, profile, no command file, backup, change, output,
+    # then [3] preview, pause, quit from the plan menu
+    ui, _, _ = make_ui(["1", "3", tb, "auto", "enterprise", "", "n", "", ".", "3", ""])
+    run(ui)
+    assert seen and "--dry-run" in seen[0] and "--profile" in seen[0]
+
+
+def test_parser_menu_coverage_and_detect(tmp_path: Path,
+                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[list[str]] = []
+
+    def fake_main(argv: list[str]) -> int:
+        seen.append(list(argv))
+        return 0
+
+    monkeypatch.setattr("netfish.cli.main", fake_main)
+    cf = tmp_path / "commands.txt"
+    cf.write_text("show version\nshow interfaces\n", encoding="utf-8")
+    ui, _, _ = make_ui(["8", "7", str(tmp_path), "", "8", "iosxe", str(cf), ""])
+    run(ui)
+    assert ["parsers", "coverage", "--snapshot", str(tmp_path)] in seen
+    assert ["features", "detect", "--os", "iosxe", "-cf", str(cf)] in seen
+
+
+def test_features_detect_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    cf = tmp_path / "commands.txt"
+    cf.write_text("show version\nshow etherchannel summary\n", encoding="utf-8")
+    assert main(["features", "detect", "--os", "iosxe", "-cf", str(cf), "--json"]) == 0
+    import json
+
+    found = json.loads(capsys.readouterr().out)
+    assert found["platform"]["complete"] and found["etherchannel"]["complete"]

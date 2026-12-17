@@ -1,0 +1,34 @@
+{
+  "vlans": {
+    "VLAN0010": {
+      "root_priority": 4106,
+      "root_mac": "0050.56aa.0001",
+      "root_cost": 2,
+      "hello_time": 2,
+      "max_age": 20,
+      "forward_delay": 15,
+      "root_port": "Po1",
+      "is_root": false
+    },
+    "VLAN0020": {
+      "root_priority": 4116,
+      "root_mac": "0050.56aa.0001",
+      "root_cost": 2,
+      "hello_time": 2,
+      "max_age": 20,
+      "forward_delay": 15,
+      "root_port": "Po1",
+      "is_root": false
+    },
+    "VLAN0030": {
+      "root_priority": 4126,
+      "root_mac": "0050.56aa.0001",
+      "root_cost": 2,
+      "hello_time": 2,
+      "max_age": 20,
+      "forward_delay": 15,
+      "root_port": "Po1",
+      "is_root": false
+    }
+  }
+}

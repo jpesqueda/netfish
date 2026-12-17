@@ -1,0 +1,48 @@
+{
+  "modules": {
+    "1": {
+      "available_w": 570.0,
+      "used_w": 21.5,
+      "remaining_w": 548.5
+    },
+    "2": {
+      "available_w": 570.0,
+      "used_w": 0.0,
+      "remaining_w": 570.0
+    }
+  },
+  "interfaces": {
+    "Gi1/0/1": {
+      "admin": "auto",
+      "oper": "off",
+      "power_w": 0.0,
+      "max_w": 30.0,
+      "class": "n/a",
+      "device": "n/a"
+    },
+    "Gi1/0/2": {
+      "admin": "auto",
+      "oper": "off",
+      "power_w": 0.0,
+      "max_w": 30.0,
+      "class": "n/a",
+      "device": "n/a"
+    },
+    "Gi1/0/3": {
+      "admin": "auto",
+      "oper": "on",
+      "power_w": 6.3,
+      "max_w": 30.0,
+      "class": "2",
+      "device": "IP Phone 8845"
+    },
+    "Gi1/0/4": {
+      "admin": "auto",
+      "oper": "on",
+      "power_w": 15.2,
+      "max_w": 30.0,
+      "class": "4",
+      "device": "C9120AXI-B"
+    }
+  }
+}

@@ -58,6 +58,32 @@ class ProfileCommand(BaseModel):
     #: run only on these hardware models / families (fnmatch, case-insensitive)
     models: tuple[str, ...] = ()
     families: tuple[str, ...] = ()
+    #: 0.3.1 (all optional, default from the command registry):
+    #: low | normal | high - output size / CPU cost on the device
+    cost: str | None = None
+    #: output may contain secrets: stored only as the configuration backup,
+    #: never shown in reports
+    sensitive: bool | None = None
+    #: per-command timeout in seconds (used when larger than the run timeout)
+    timeout: float | None = None
+
+    @field_validator("cost")
+    @classmethod
+    def _cost(cls, value: str | None) -> str | None:
+        if value is not None and value not in ("low", "normal", "high"):
+            raise ValueError("cost must be low, normal or high")
+        return value
+
+    @property
+    def classification(self) -> str:
+        """Required / Optional / Capability dependent / High cost / Sensitive."""
+        if self.sensitive:
+            return "Sensitive"
+        if self.requires:
+            return "Capability dependent"
+        if self.cost == "high":
+            return "High cost"
+        return "Optional" if self.optional else "Required"
 
 
 class Profile(BaseModel):

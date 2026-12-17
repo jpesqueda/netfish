@@ -143,7 +143,8 @@ def test_excel_has_no_formulas(tmp_path: Path) -> None:
     val = validate(POST, pre=PRE, expected=exps).to_dict()
     [path] = write_reports(build_report(POST, pre=PRE, validation=val), tmp_path, ["xlsx"])
     wb = openpyxl.load_workbook(path)
-    assert wb.sheetnames == ["Summary", "Devices", "Validation", "Changes", "Not compared"]
+    assert wb.sheetnames[:5] == ["Summary", "Devices", "Validation", "Changes", "Not compared"]
+    assert "Assurance" in wb.sheetnames
     cells = [c for ws in wb for row in ws.iter_rows() for c in row]
     assert all(c.data_type != "f" for c in cells)
     assert any(c.value == "'=HYPERLINK(\"http://x\")" for c in cells)
@@ -278,3 +279,33 @@ def test_expected_changes_are_marked() -> None:
     gi1 = next(o for o in feat["objects"] if o["name"] == "Gi1")
     assert any(c["expected"] and c["path"] == "Gi1.oper_status" for c in gi1["changes"])
     assert 'class="expected"' in render_html(rep)
+
+
+def test_assurance_sections_filters_and_escaping() -> None:
+    rep = build_report(POST, pre=PRE)
+    assert rep["assurance_status"] in ("FAIL", "WARNING", "CHANGE", "UNVERIFIED")
+    a = rep["assurance"]
+    assert any(f["feature"] == "interface" for f in a["features"])
+    html = render_html(rep)
+    for title in ("Network assurance", "Device identity", "Collection summary",
+                  "Validation summary", "Interfaces", "STP", "EtherChannel", "Counter deltas",
+                  "Health checks", "Configuration changes", "RAW evidence", "Parser coverage",
+                  "Unsupported commands", "Unverified results"):
+        assert title in html, title
+    for fid in ("af-device", "af-section", "af-result", "af-severity", "af-changed"):
+        assert f'id="{fid}"' in html
+    assert EVIL not in html and "&lt;script&gt;" in html
+    assert "Cl3ar!" not in html  # secrets of the running configuration are masked
+    junit = render_junit(rep).decode()
+    assert "assurance.R1" in junit
+
+
+def test_semantic_status_never_reports_pass_without_evidence() -> None:
+    # the PRE has the interface model, the POST could not collect it: never PASS
+    pre = snap({"Gi1": {"oper_status": "up"}})
+    post = snap({})
+    post.features["R1"] = {}
+    post.captures["R1"].features["interface"] = ItemCapture(status=CaptureStatus.MISSING_DATA)
+    rep = build_report(post, pre=pre)
+    assert rep["assurance_status"] == "UNVERIFIED"
+    assert rep["status"] != "PASS" and rep["exit_code"] == 4

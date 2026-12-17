@@ -62,6 +62,7 @@ def write_xlsx(report: Mapping[str, Any], path: Path) -> None:
     snaps = report.get("snapshots") or {}
     summary: list[Sequence[Any]] = [
         ("Title", report.get("title")), ("Status", report.get("status")),
+        ("Assurance status", report.get("assurance_status")),
         ("Exit code", report.get("exit_code")), ("Change ID", report.get("change_id")),
         ("Generated", report.get("generated_at")),
         ("Netfish version", report.get("netfish_version"))]
@@ -101,6 +102,40 @@ def write_xlsx(report: Mapping[str, Any], path: Path) -> None:
         _sheet(wb, "Not compared", ("Status", "Device", "Item", "Side", "Detail"),
                [(i.get("status"), i.get("device"), i.get("name"), i.get("side"),
                  i.get("message")) for i in comp.get("issues") or []])
+    a = report.get("assurance")
+    if a:
+        _sheet(wb, "Assurance", ("Result", "Severity", "Device", "Section", "Feature", "Object",
+                                 "Finding", "PRE", "POST", "Rule"),
+               [(f.get("status"), f.get("severity"), f.get("device"), f.get("section"),
+                 f.get("feature"), f.get("object"), f.get("message"), f.get("pre"),
+                 f.get("post"), f.get("rule")) for f in a.get("findings") or []])
+        _sheet(wb, "Assurance models", ("Result", "Device", "Section", "Feature", "Method",
+                                        "Findings", "Note"),
+               [(f.get("status"), f.get("device"), f.get("section"), f.get("feature"),
+                 f.get("method"), f.get("findings"), f.get("note"))
+                for f in a.get("features") or []])
+        _sheet(wb, "Counter deltas", ("Result", "Device", "Interface", "Counter", "PRE", "POST",
+                                      "Delta", "Rate/s", "Threshold", "Condition", "Note"),
+               [(c.get("result"), c.get("device"), c.get("interface"), c.get("counter"),
+                 c.get("pre"), c.get("post"), c.get("delta"), c.get("rate"),
+                 c.get("threshold"), c.get("condition"), c.get("note"))
+                for c in a.get("counters") or []])
+    health = report.get("health") or {}
+    if health.get("devices"):
+        _sheet(wb, "Health", ("Result", "Device", "Check", "Category", "Severity", "Detail"),
+               [(c.get("status"), d.get("device"), c.get("check"), c.get("category"),
+                 c.get("severity"), c.get("message"))
+                for d in health["devices"] for c in d.get("checks") or []])
+    pc = report.get("parser_coverage") or {}
+    if pc.get("devices"):
+        _sheet(wb, "Parser coverage", ("Device", "Platform", "Metric", "Value"),
+               [(dev, info.get("platform"), k, v) for dev, info in pc["devices"].items()
+                for k, v in sorted((info.get("counts") or {}).items())])
+    unsup = [u for c in (report.get("collection") or {}).values()
+             for u in c.get("unsupported") or []]
+    if unsup:
+        _sheet(wb, "Unsupported commands", ("Device", "Command", "Status"),
+               [(u.get("device"), u.get("command"), u.get("status")) for u in unsup])
     wb.save(path)
 
 

@@ -1,0 +1,14 @@
+{
+  "groups": {
+    "Vl20:20": {
+      "interface": "Vl20",
+      "group": 20,
+      "state": "Backup",
+      "priority": 100,
+      "address_family": "IPv4",
+      "master": "10.20.0.3",
+      "virtual_ip": "10.20.0.1",
+      "master_is_local": false
+    }
+  }
+}

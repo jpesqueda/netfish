@@ -1,0 +1,19 @@
+{
+  "bindings": {
+    "00:50:56:12:34:56": {
+      "ip": "10.10.10.101",
+      "lease_sec": 84123,
+      "type": "dhcp-snooping",
+      "vlan": 10,
+      "interface": "GigabitEthernet1/0/3"
+    },
+    "00:50:56:12:34:57": {
+      "ip": "10.10.10.102",
+      "lease_sec": 80211,
+      "type": "dhcp-snooping",
+      "vlan": 10,
+      "interface": "GigabitEthernet1/0/1"
+    }
+  },
+  "total": 2
+}

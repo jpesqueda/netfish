@@ -1,0 +1,18 @@
+
+Port        Align-Err     FCS-Err    Xmit-Err     Rcv-Err  UnderSize  OutDiscards 
+Gi0/0               0           0           0           0          0            0
+Gi1/0/1             0          40           0          40          0            0
+Gi1/0/2             0           0           0           0          0            0
+Gi1/0/3             0           0           0           0          0           15
+Te1/1/1             0           0           0           0          0            0
+Te2/1/1             0           0           0           0          0            0
+Po1                 0           0           0           0          0            0
+
+Port      Single-Col  Multi-Col   Late-Col  Excess-Col  Carri-Sen      Runts     Giants 
+Gi0/0              0          0          0           0          0          0          0
+Gi1/0/1            0          0          0           0          0          0          0
+Gi1/0/2            0          0          0           0          0          0          0
+Gi1/0/3            0          0          0           0          0          0          0
+Te1/1/1            0          0          0           0          0          0          0
+Te2/1/1            0          0          0           0          0          0          0
+Po1                0          0          0           0          0          0          0

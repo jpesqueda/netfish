@@ -1,0 +1,18 @@
+# POST state of the offline enterprise lab: same synthetic Catalyst 9300 stack with
+# deliberate degradations (see examples/lab/mocks_after/ACC-SW1/README.md).
+#   netfish post -t examples/lab/testbed_enterprise_after.yaml --profile enterprise \
+#                --change CHG1 --compare
+testbed:
+  name: lab-enterprise
+
+devices:
+  ACC-SW1:
+    os: iosxe
+    type: switch
+    platform: cat9k
+    connections:
+      cli:
+        protocol: mock
+        ip: 192.0.2.21
+        settings:
+          outputs_dir: mocks_after/ACC-SW1

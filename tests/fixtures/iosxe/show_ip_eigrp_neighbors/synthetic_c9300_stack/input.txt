@@ -1,0 +1,5 @@
+EIGRP-IPv4 Neighbors for AS(100)
+H   Address                 Interface              Hold Uptime   SRTT   RTO  Q  Seq
+                                                   (sec)         (ms)       Cnt Num
+1   10.0.0.2                Po1                      12 12w3d      1   100  0  4512
+0   10.0.0.1                Po1                      13 12w3d      2   100  0  6621

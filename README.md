@@ -33,6 +33,38 @@ py -m pip install "netfish[all]"             # + scrapli, nornir, TTP/TextFSM, g
 Python 3.10 or later. Upgrading: [docs/migration-0.3.md](docs/migration-0.3.md) (from 0.2.x),
 [docs/migration-0.2.md](docs/migration-0.2.md) (from 0.1.x).
 
+## New in 0.3.1: Intelligent Collection & Enterprise Network Assurance
+
+- **Enterprise profile** ([docs/enterprise-profile.md](docs/enterprise-profile.md)):
+  `--profile enterprise` collects 58 read-only commands for Catalyst campus networks
+  (identity, L1/L2/L3, neighbors, security, PoE, environment, backup), each classified
+  Required / Optional / Capability dependent / High cost / Sensitive.
+- **Intelligent collection** ([docs/architecture.md](docs/architecture.md)): command
+  registry with equivalent spellings executed once per cycle, a collection plan stored
+  in the snapshot (`--dry-run` prints it), RAW evidence with timestamps and checksums,
+  per-command statuses (`UNSUPPORTED` is never a parse error), parser selection
+  native -> plugin -> NTC -> Genie -> RAW, auto learn detection from command files.
+- **Enterprise models**: 25 new learn models (interface detail/counters/status,
+  switchport, trunk, optics, STP, EtherChannel, MAC table, CDP, LLDP, inventory, stack,
+  environment, HSRP, VRRP, EIGRP, NTP, PoE, port security, 802.1X, DHCP snooping, DAI,
+  device tracking) with schema version, evidence and completeness.
+- **Network assurance** ([docs/semantic-comparison.md](docs/semantic-comparison.md)):
+  identity verification (VERIFIED / PARTIALLY_VERIFIED / MISMATCH / UNVERIFIED, stack
+  aware), semantic rules per feature (PASS / CHANGE / WARNING / FAIL / UNVERIFIED /
+  NOT_APPLICABLE) and a counter delta engine that understands resets, reloads and
+  rollovers. Never PASS without evidence.
+- **Health**: power supplies, fans, temperature, stack, interface errors, optics, STP,
+  EtherChannel, NTP and PoE budget, offline from a snapshot.
+- **Operations**: Rich progress bars (optional), `--resume`, `--retry-failed`
+  (authentication failures are not retried), `post --reuse-pre`, discovery confidence,
+  `netfish parsers coverage`, `netfish features detect`; the same flows in the
+  interactive menu.
+- **Reports**: a *Network assurance* section with collapsible enterprise sections and
+  filters by device, feature, result, severity and changed objects; new Excel sheets and
+  JUnit suites.
+- Upgrade notes: [docs/migration-0.3.1.md](docs/migration-0.3.1.md). Tested with
+  synthetic outputs and mock devices only: see [docs/testing.md](docs/testing.md).
+
 ## New in 0.3.0
 
 - **Discovery** ([docs/discovery.md](docs/discovery.md)): `netfish discover -hf hosts.txt -u admin`

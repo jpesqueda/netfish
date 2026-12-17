@@ -70,6 +70,10 @@ def add_parsers(sub: Any) -> None:
                            help="Compare with the latest PRE snapshot of the activity")
             p.add_argument("--pre", type=Path,
                            help="PRE snapshot to compare with (default: latest of the activity)")
+            p.add_argument("--reuse-pre", action="store_true",
+                           help="Reuse the PRE settings: devices, profile, features, "
+                                "commands, timeouts and validation files (never passwords; "
+                                "platforms and capabilities are verified again)")
             _validation_args(p)
             _assurance_args(p)
             p.add_argument("--report", metavar="FORMATS",
@@ -219,6 +223,10 @@ def _assurance_args(p: argparse.ArgumentParser) -> None:
                         "integrity errors into PASS")
     g.add_argument("--force-reason", metavar="TEXT",
                    help="Why --force was needed (stored with the comparison)")
+    g.add_argument("--assurance-policy", type=Path, metavar="YAML",
+                   help="0.3.1 assurance policy: expected identity/hardware changes, "
+                        "reload expectation, semantic and counter thresholds "
+                        "(docs/semantic-comparison.md)")
 
 
 def _collection_args(p: argparse.ArgumentParser) -> None:
@@ -272,7 +280,34 @@ def _collection_args(p: argparse.ArgumentParser) -> None:
     run.add_argument("--backend", choices=("netmiko", "scrapli"), default="netmiko",
                      help="Connection library for inventory files (default: netmiko)")
     run.add_argument("--dry-run", action="store_true",
-                     help="Validate inputs and show the plan without connecting")
+                     help="Validate inputs and show the collection plan of every device "
+                          "without collecting (add --discover to identify unknown platforms "
+                          "first, read-only)")
+    c31 = p.add_argument_group("collection intelligence (0.3.1)")
+    c31.add_argument("--discover", action="store_true",
+                     help="With --dry-run: identify the platform of devices without one "
+                          "(read-only commands) to show their exact plan")
+    c31.add_argument("--no-progress", action="store_true",
+                     help="Do not draw live progress bars (they need Rich and a terminal)")
+    c31.add_argument("--no-auto-learn", action="store_true",
+                     help="Do not build models automatically from the collected commands")
+    c31.add_argument("--command-retries", type=_non_negative, default=0, metavar="N",
+                     help="Retry a command that timed out N times (default: 0, max 3). "
+                          "Authentication errors are never retried")
+    c31.add_argument("--parser-order", metavar="LIST",
+                     help="Parser candidates in order, comma-separated: native, plugin, "
+                          "ntc, genie (default: native,plugin,ntc,genie)")
+    c31.add_argument("--command-registry", type=Path, action="append", default=[],
+                     metavar="YAML", help="Extra command registry file (repeatable)")
+    c31.add_argument("--resume", action="store_true",
+                     help="Resume an interrupted collection of this phase: devices already "
+                          "collected successfully are reused, the rest are collected")
+    c31.add_argument("--retry-failed", nargs="?", const="latest", metavar="SNAPSHOT",
+                     help="Collect again only the devices that failed or are incomplete in "
+                          "SNAPSHOT (default: latest of this phase) and merge them into it. "
+                          "Devices that failed authentication are skipped (account lockout)")
+    c31.add_argument("--retry-auth", action="store_true",
+                     help="With --retry-failed: also retry devices that failed authentication")
     from .cli_discovery import cache_args
 
     cache_args(p)
@@ -301,7 +336,24 @@ def _non_negative(value: str) -> int:
 # --------------------------------------------------------------------------- #
 # Dispatch
 # --------------------------------------------------------------------------- #
+#: CLI-run state shared by the activity commands (the loaded assurance policy)
+_STATE: dict[str, Any] = {}
+
+
+def _load_policy(args: argparse.Namespace) -> Any:
+    path = getattr(args, "assurance_policy", None)
+    if not path:
+        return None
+    from .semantic import AssurancePolicy, PolicyError
+
+    try:
+        return AssurancePolicy.load(path)
+    except PolicyError as exc:
+        raise TestbedError(f"--assurance-policy: {exc}") from exc
+
+
 def dispatch(args: argparse.Namespace) -> int:
+    _STATE["policy"] = _load_policy(args)  # invalid policy -> error before connecting
     if args.cmd == "compare":
         return _compare(args)
     if args.cmd == "validate":
@@ -373,7 +425,8 @@ def _run_validation(post_dir: Path, pre_dir: Path | None, rules: Any, expected: 
         pre = Snapshot.load(pre_dir, verify=verify,
                             strict_integrity=strict_int) if pre_dir else None
         comparison = compare(pre, post, policy="activity", force=bool(opts.get("force")),
-                             force_reason=opts.get("force_reason")) if pre else None
+                             force_reason=opts.get("force_reason"),
+                             assurance_policy=_STATE.get("policy")) if pre else None
         report = validate(post, pre=pre, rules=rules, expected=expected, strict=strict,
                           comparison=comparison, min_coverage=opts.get("min_coverage"))
         for r in report.results:
@@ -420,7 +473,8 @@ def _devices(args: argparse.Namespace, pre_platforms: dict[str, str] | None = No
     from . import inventory
     from .testbed import load
 
-    sources = sum(bool(x) for x in (args.host, args.host_file, args.testbed))
+    reuse = getattr(args, "_reuse_records", None)
+    sources = sum(bool(x) for x in (args.host, args.host_file, args.testbed, reuse))
     if sources != 1:
         raise TestbedError("give exactly one of -ho/--host, -hf/--host-file or -t/--testbed")
     password: str | None = None
@@ -429,7 +483,10 @@ def _devices(args: argparse.Namespace, pre_platforms: dict[str, str] | None = No
             raise TestbedError("-u/-p are not used with -t: put credentials in the testbed")
         tb = load(args.testbed, allow_plaintext=args.allow_plaintext)
     else:
-        if args.host_file:
+        if reuse:
+            records = [inventory.InventoryRecord(r["name"], r["address"], r.get("platform"),
+                                                 r.get("port"), "pre-snapshot") for r in reuse]
+        elif args.host_file:
             records = inventory.read_records(args.host_file)
         else:
             hosts = [h.strip() for item in args.host for h in item.split(",") if h.strip()]
@@ -438,14 +495,15 @@ def _devices(args: argparse.Namespace, pre_platforms: dict[str, str] | None = No
         if not args.username:
             raise TestbedError("-u/--username is required with an inventory file or --host")
         settings = _backend_settings(args)
-        password = None if args.dry_run else _password(args)
+        password = None if args.dry_run and not getattr(args, "discover", False) \
+            else _password(args)
         tb = inventory.build_testbed(records, username=args.username, password=password,
                                      enable_password=os.environ.get(ENABLE_ENV),
                                      backend=args.backend, settings=settings)
     devices = [tb[n] for n in args.devices] if args.devices else list(tb)
     if not devices:
         raise TestbedError("no devices selected")
-    if not args.dry_run:
+    if not args.dry_run or getattr(args, "discover", False):
         from .cli_discovery import resolve_devices
 
         devices = resolve_devices(
@@ -489,31 +547,231 @@ def _commands(args: argparse.Namespace) -> list[str]:
     return list(dict.fromkeys(cmds))
 
 
+_DEFAULTS = {"timeout": 180, "backup_timeout": 600, "conn_timeout": 30, "retries": 2,
+             "workers": 20, "backend": "netmiko"}
+
+
+def _apply_reuse_pre(args: argparse.Namespace, activity: Any) -> Path:
+    """POST --reuse-pre: take what the user did not give from the PRE settings."""
+    from .snapshot import Snapshot
+
+    pre_dir = args.pre or activity.latest("pre")
+    pre = Snapshot.load(pre_dir, verify=True)
+    st = pre.collection or {}
+    if not st:
+        raise TestbedError(f"{pre_dir}: the PRE snapshot has no reusable settings (taken "
+                           "with netfish < 0.3.1); give the options explicitly")
+    used: list[str] = []
+    if not (args.host or args.host_file or args.testbed):
+        if st.get("testbed") and Path(st["testbed"]).is_file():
+            args.testbed = Path(st["testbed"])
+            used.append(f"testbed {args.testbed}")
+        elif st.get("inventory"):
+            args._reuse_records = st["inventory"]
+            used.append(f"{len(st['inventory'])} devices")
+        else:
+            raise TestbedError("the PRE device list cannot be reused (testbed file moved?); "
+                               "give -t/-hf/-ho")
+    if not args.devices and st.get("devices"):
+        args.devices = list(st["devices"])
+    if not args.username and st.get("username") and not args.testbed:
+        args.username = st["username"]
+        used.append(f"username {args.username}")
+    if not args.profile and st.get("profile_source"):
+        args.profile = st["profile_source"]
+        used.append(f"profile {args.profile}")
+    if not args.features and st.get("features"):
+        args.features = list(st["features"])
+        used.append("features")
+    if not args.commands and not args.command_file and st.get("commands"):
+        args.commands = list(st["commands"])
+        used.append(f"{len(args.commands)} custom commands")
+    if st.get("backup") and not args.backup:
+        args.backup = True
+    for key in ("timeout", "backup_timeout", "conn_timeout", "retries", "workers", "backend"):
+        if getattr(args, key, None) == _DEFAULTS[key] and st.get(f"cli_{key}") is not None:
+            setattr(args, key, st[f"cli_{key}"])
+    if not args.command_retries and st.get("command_retries"):
+        args.command_retries = int(st["command_retries"])
+    val = st.get("validation") or {}
+    if not args.rules and val.get("rules") and Path(val["rules"]).is_file():
+        args.rules = Path(val["rules"])
+        used.append(f"rules {args.rules}")
+    if not args.expected and val.get("expected") and Path(val["expected"]).is_file():
+        args.expected = Path(val["expected"])
+        used.append(f"expected changes {args.expected}")
+    if not args.change and pre.change_id:
+        args.change = pre.change_id
+    print(f"Reusing PRE settings from {pre_dir}: {', '.join(used) or 'timeouts only'} "
+          "(passwords are never stored: give them again; platforms and capabilities are "
+          "verified again)")
+    args.pre = pre_dir
+    return Path(pre_dir)
+
+
+def _collection_settings(args: argparse.Namespace, devices: list[Any]) -> dict[str, Any]:
+    """What POST --reuse-pre needs. Never passwords or other secrets."""
+    st: dict[str, Any] = {
+        "devices": [d.name for d in devices] if args.devices else [],
+        "profile_source": str(args.profile) if args.profile else None,
+        "command_file": str(args.command_file) if args.command_file else None,
+        **{f"cli_{k}": getattr(args, k, None) for k in _DEFAULTS},
+        "parser_order": args.parser_order, "auto_learn": not args.no_auto_learn,
+        "validation": {"rules": str(getattr(args, "rules", None) or "") or None,
+                       "expected": str(getattr(args, "expected", None) or "") or None},
+    }
+    if args.testbed:
+        st["testbed"] = str(Path(args.testbed).resolve())
+    else:
+        st["username"] = args.username
+        st["inventory"] = [
+            {"name": d.name, "address": next(iter(d.connections.values())).address,
+             "port": getattr(next(iter(d.connections.values())), "port", None),
+             "platform": d.os if d.os != "unknown" else None} for d in devices]
+    return st
+
+
+def _print_plans(devices: list[Any], features: list[str], commands: list[str],
+                 profile: Any, do_backup: bool) -> None:
+    from .cli import _table
+    from .collection.plan import build_plan
+    from .profiles import BACKUP_COMMANDS, Profile
+
+    def decide(pc: Any) -> str | None:
+        if pc.requires:
+            return ("optional: runs only if " + "/".join(pc.requires)
+                    + " is detected (read-only check at collection time)")
+        return None
+
+    total = 0
+    for dev in devices:
+        print()
+        if dev.os in ("", "unknown", None):
+            print(f"  {dev.name} {next(iter(dev.connections.values())).address or '-'}: "
+                  "platform auto (not identified yet) - the plan depends on it (use "
+                  "--discover for a read-only identification, or give --platform)")
+            continue
+        prof = profile if isinstance(profile, Profile) else None
+        opt = list(prof.optional_features) if prof else []
+        feats = list(dict.fromkeys([*features, *(prof.features if prof else []), *opt]))
+        plan = build_plan(dev.name, dev.os, features=feats, optional_features=opt,
+                          commands=commands, profile=prof, decide=decide,
+                          backup_command=BACKUP_COMMANDS.get(dev.os) if do_backup else None)
+        c = plan.counts()
+        total += c["to_run"]
+        print(f"  {dev.name} ({dev.os}): {c['to_run']} command(s) to run, "
+              f"{c['deduplicated']} duplicate request(s) merged, {c['required']} required, "
+              f"{c['optional']} optional")
+        rows = []
+        for it in plan.items:
+            klass = ("Sensitive" if it.sensitive else "Capability dependent" if it.requires
+                     else "High cost" if it.cost == "high" else
+                     "Required" if it.required else "Optional")
+            rows.append((it.command, it.decision, klass,
+                         ", ".join(sorted(set(it.requested) - {it.command})) or "-",
+                         ", ".join(sorted({x.split(":", 1)[0] for x in it.sources}))))
+        _table(("Command", "Decision", "Class", "Also requested as", "Requested by"), rows)
+        for sk in plan.skipped:
+            print(f"    skipped: {sk}")
+    print(f"\n[dry-run] {total} command(s) planned on {len(devices)} device(s); nothing was "
+          "collected")
+
+
+def _failed_devices(snap: Any, retry_auth: bool) -> tuple[list[str], list[str]]:
+    """(devices to collect again, devices skipped because of authentication)."""
+    again, auth = [], []
+    for name, rec in snap.records().items():
+        if rec.connected and rec.status.ok:
+            continue
+        if rec.connect_status.value == "AUTHENTICATION_ERROR" and not retry_auth:
+            auth.append(name)
+            continue
+        again.append(name)
+    return sorted(again), sorted(auth)
+
+
 def _collect(args: argparse.Namespace) -> int:
+    from .collection.checkpoint import CheckpointStore, completed
+    from .collection.progress import ProgressTracker, RichProgress
     from .logging_setup import activity_log
     from .ops import get_feature
     from .profiles import load_profile
-    from .snapshot import take_snapshot
+    from .snapshot import Snapshot, take_snapshot
 
     phase = args.cmd
     activity = _activity(args.output, args.change)
+    reuse_pre: Path | None = None
+    if phase == "post" and getattr(args, "reuse_pre", False):
+        reuse_pre = _apply_reuse_pre(args, activity)
+        activity = _activity(args.output, args.change)
+    if args.command_retries > 3:
+        raise TestbedError("--command-retries is limited to 3")
+    if args.retry_auth and not args.retry_failed:
+        raise TestbedError("--retry-auth needs --retry-failed")
+    if args.resume and args.retry_failed:
+        raise TestbedError("use either --resume or --retry-failed")
+    if args.parser_order:
+        from .parsing import set_parser_order
+
+        try:
+            set_parser_order([x.strip() for x in args.parser_order.split(",") if x.strip()])
+        except ValueError as exc:
+            raise TestbedError(f"--parser-order: {exc}") from exc
+    registry = None
+    if args.command_registry:
+        from .collection import get_registry
+        from .collection.registry import RegistryError
+
+        registry = get_registry()
+        for f in args.command_registry:
+            try:
+                registry.load_file(f)
+            except (RegistryError, OSError) as exc:
+                raise TestbedError(f"--command-registry {f}: {exc}") from exc
     profile = load_profile(args.profile) if args.profile else None  # validated up front
     features = list(dict.fromkeys(args.features or ([] if profile else DEFAULT_FEATURES)))
     for f in features:
         get_feature(f)  # unknown feature -> error before connecting
     commands = _commands(args)
     backup = True if args.backup else None  # None: the profile decides
-    try:
-        target = activity.new_snapshot_target(phase, overwrite=args.overwrite,
-                                              timestamp=args.timestamp)
-    except SnapshotExistsError:
-        if not _confirm(f"{activity.snapshot_dir(phase)} already exists. Overwrite it?"):
-            raise
-        target = activity.new_snapshot_target(phase, overwrite=True)
+    base: Snapshot | None = None
+    retry_only: list[str] = []
+    if args.retry_failed:
+        src = activity.latest(phase) if args.retry_failed == "latest" else Path(
+            args.retry_failed)
+        base = Snapshot.load(src, verify=True)
+        retry_only, auth_skipped = _failed_devices(base, args.retry_auth)
+        target = Path(src)
+        print(f"Retrying failed/incomplete devices of {target}: "
+              f"{', '.join(retry_only) or 'none'}")
+        if auth_skipped:
+            print(f"  not retried (authentication failed; use --retry-auth after fixing the "
+                  f"credentials): {', '.join(auth_skipped)}")
+        if not retry_only:
+            print("nothing to retry")
+            return int(base.exit_code())
+        args.devices = [d for d in (args.devices or retry_only) if d in retry_only]
         args.overwrite = True
-    except SnapshotError as exc:
-        raise TestbedError(str(exc)) from exc
-    pre_dir: Path | None = None
+    else:
+        try:
+            target = activity.new_snapshot_target(phase, overwrite=args.overwrite or args.resume,
+                                                  timestamp=args.timestamp)
+        except SnapshotExistsError:
+            if not _confirm(f"{activity.snapshot_dir(phase)} already exists. Overwrite it?"):
+                raise
+            target = activity.new_snapshot_target(phase, overwrite=True)
+            args.overwrite = True
+        except SnapshotError as exc:
+            raise TestbedError(str(exc)) from exc
+    ckpt = CheckpointStore(activity.root / ".checkpoints" / phase)
+    resumed: dict[str, dict[str, Any]] = {}
+    if args.resume:
+        resumed = {n: d for n, d in ckpt.load().items() if completed(d)}
+        print(f"Resuming: {len(resumed)} device(s) already collected "
+              f"({', '.join(sorted(resumed)) or '-'}); collecting the rest")
+    elif not args.dry_run:
+        ckpt.clear()
+    pre_dir: Path | None = reuse_pre
     rules: Any = None
     expected: list[Any] = []
     validating = phase == "post" and bool(args.validate or args.rules or args.expected)
@@ -528,35 +786,51 @@ def _collect(args: argparse.Namespace) -> int:
                 or args.convergence_timeout <= 0):
             raise TestbedError("--convergence-attempts must be >= 1, --convergence-interval "
                                ">= 0 and --convergence-timeout > 0")
-    if phase == "post" and (args.compare or validating):
+    if phase == "post" and (args.compare or validating or reuse_pre):
         pre_dir = args.pre or activity.latest("pre")  # fail early if there is no PRE
-    devices = _devices(args, _pre_platforms(args, activity, pre_dir) if phase == "post"
-                       else None)
+    all_devices = _devices(args, _pre_platforms(args, activity, pre_dir) if phase == "post"
+                           else None)
+    devices = [d for d in all_devices if d.name not in resumed]
 
     _banner(f"NETFISH {phase.upper()} SNAPSHOT")
     all_features = list(dict.fromkeys([*features, *(profile.features if profile else [])]))
-    n_commands = len(set(commands) | set(profile.all_commands() if profile else []))
+    plats = sorted({d.os for d in all_devices if d.os not in ("", "unknown")})
+    n_commands = len(set(commands) | {c.command for p in plats for c in
+                                      (profile.commands_for(p) if profile else [])})
     do_backup = bool(args.backup or (profile and profile.backup))
     _kv([("Change ID", args.change or "-"), ("Profile", profile.name if profile else "-"),
-         ("Devices", len(devices)), ("Features", ", ".join(all_features) or "-"),
-         ("Commands", n_commands), ("Configuration backup", "yes" if do_backup else "no"),
+         ("Devices", len(all_devices)), ("Features", ", ".join(all_features) or "-"),
+         ("Commands", f"{n_commands} requested" + (f" ({', '.join(plats)})" if plats else "")),
+         ("Configuration backup", "yes" if do_backup else "no"),
          ("Workers", args.workers), ("Output", target)])
     if args.dry_run:
-        for dev in devices:
-            print(f"    {dev.name:<24} {dev.os if dev.os != 'unknown' else 'auto':<8} "
-                  f"{next(iter(dev.connections.values())).address or '-'}")
-        print("\n[dry-run] nothing was collected")
+        _print_plans(all_devices, features, commands, profile, do_backup)
         return int(ExitCode.OK)
 
     log_path = activity.logs / f"{phase}.log"
     started = time.monotonic()
     convergence: list[tuple[str, str]] = []
+    tracker = ProgressTracker()
+    settings = _collection_settings(args, all_devices)
 
     def collect() -> Any:
-        snap = take_snapshot(devices, features=features, commands=commands,
-                             workers=args.workers, change_id=args.change, label=phase,
-                             retries=args.retries, profile=profile, backup=backup,
-                             command_timeout=args.timeout, backup_timeout=args.backup_timeout)
+        draw = not args.no_progress and RichProgress.available()
+        ctx = RichProgress(tracker, title=f"NETFISH - {phase.upper()} ACTIVITY SNAPSHOT",
+                           info=[("Profile", profile.name if profile else "-"),
+                                 ("Devices", len(devices)), ("Workers", args.workers)]
+                           ) if draw else _null()
+        with ctx:
+            tracker.event("discover_total", total=len(devices))
+            for _ in devices:
+                tracker.event("discovered")
+            snap = take_snapshot(
+                devices, features=features, commands=commands, workers=args.workers,
+                change_id=args.change, label=phase, retries=args.retries, profile=profile,
+                backup=backup, command_timeout=args.timeout,
+                backup_timeout=args.backup_timeout, progress=tracker,
+                auto_learn=not args.no_auto_learn, command_retries=args.command_retries,
+                registry=registry, collection_settings=settings, phase=phase,
+                on_device_done=lambda sn, name: _checkpoint(ckpt, sn, name))
         for dev in devices:
             try:
                 dev.disconnect()
@@ -572,7 +846,20 @@ def _collect(args: argparse.Namespace) -> int:
                                                   expected)
         else:
             snap = collect()
-        path = snap.save(target, overwrite=args.overwrite)
+        if base is not None:  # --retry-failed: merge the new attempt into the snapshot
+            for name in snap.records():
+                base.merge_device(snap.device_slice(name), kind="retry")
+            base.attempts.extend(dict(a, kind="retry") for a in snap.attempts)
+            snap = base
+        elif resumed:
+            for _name, data in sorted(resumed.items()):
+                snap.merge_device(data, kind="resume")
+            snap.expected_devices = sorted({*snap.expected_devices, *resumed})
+            snap.attempts.insert(0, {"kind": "resumed-from-checkpoint",
+                                     "run_id": next(iter(resumed.values())).get("run_id"),
+                                     "devices": sorted(resumed)})
+        path = snap.save(target, overwrite=args.overwrite or base is not None or args.resume)
+        ckpt.clear()
         log.info("snapshot saved to %s status=%s", path, snap.status.value)
 
     from .cli import _print_capture
@@ -585,11 +872,19 @@ def _collect(args: argparse.Namespace) -> int:
          ("Devices", f"{len(summary['devices_connected'])} connected, "
                      f"{len(summary['devices_failed'])} failed"),
          ("Items", f"{summary['items_ok']} ok, {summary['items_failed']} failed"),
+         ("Commands", f"{tracker.state.commands_done} executed, "
+                      f"{tracker.state.commands_failed} failed, "
+                      f"{tracker.state.commands_unsupported} unsupported, "
+                      f"{_dedup_count(snap)} duplicate request(s) served from the cycle cache"),
          ("Snapshot", path), ("Log", log_path), *convergence,
          ("Execution time", _hms(time.monotonic() - started))])
+    failed_now, _auth = _failed_devices(snap, False)
+    if failed_now:
+        print(f"\n  Retry the failed/incomplete devices with: netfish {phase} ... "
+              f"--retry-failed {path}")
     code = snap.exit_code()
     opts = _assurance(args) if phase == "post" else {}
-    if pre_dir is not None and not validating:
+    if pre_dir is not None and not validating and (args.compare or reuse_pre):
         print()
         code = worst_exit(code, _run_compare(pre_dir, path, activity, exclude=[],
                                              verify=True, json_path=None, **_cmp_opts(opts)))
@@ -710,7 +1005,8 @@ def _write_report(post_dir: Path, pre_dir: Path | None, activity: Any, formats: 
     pre = Snapshot.load(pre_dir, verify=verify,
                         strict_integrity=strict_integrity) if pre_dir else None
     comparison = compare(pre, post, policy="activity", force=force,
-                         force_reason=force_reason) if pre is not None else None
+                         force_reason=force_reason,
+                         assurance_policy=_STATE.get("policy")) if pre is not None else None
     validation = _find_validation(validation_path, activity, post.snapshot_id)
     report = build_report(post, pre=pre, comparison=comparison, validation=validation,
                           post_path=post_dir, pre_path=pre_dir, title=title,
@@ -844,8 +1140,9 @@ def _run_compare(pre: Path, post: Path, activity: Any, *, exclude: list[str], ve
             log.warning("comparison forced: %s", force_reason or "no reason given")
         report = compare(pre, post, exclude=exclude, verify=verify, policy=policy,
                          strict_integrity=strict_integrity, force=force,
-                         force_reason=force_reason)
-        log.info("comparison status=%s issues=%d", report.status.value, len(report.issues))
+                         force_reason=force_reason, assurance_policy=_STATE.get("policy"))
+        log.info("comparison status=%s issues=%d assurance=%s", report.status.value,
+                 len(report.issues), report.assurance_status)
     _banner("NETFISH PRE/POST COMPARISON")
     _kv([("PRE", pre), ("POST", post)])
     print()
@@ -891,3 +1188,11 @@ def _kv(rows: list[tuple[str, Any]]) -> None:
 def _hms(seconds: float) -> str:
     s = int(round(seconds))
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
+
+
+def _dedup_count(snap: Any) -> int:
+    return sum(p.get("counts", {}).get("deduplicated", 0) for p in snap.plans.values())
+
+
+def _checkpoint(store: Any, snap: Any, name: str) -> None:
+    store.write(snap.device_slice(name))

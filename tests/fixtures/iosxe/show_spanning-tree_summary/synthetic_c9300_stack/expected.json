@@ -1,0 +1,45 @@
+{
+  "settings": {
+    "extended_system_id": true,
+    "portfast_default": false,
+    "portfast_bpdu_guard_default": true,
+    "portfast_bpdu_filter_default": false,
+    "loopguard_default": false,
+    "etherchannel_misconfig_guard": true,
+    "uplinkfast": false,
+    "backbonefast": false
+  },
+  "vlans": {
+    "VLAN0010": {
+      "blocking": 0,
+      "listening": 0,
+      "learning": 0,
+      "forwarding": 4,
+      "active": 4
+    },
+    "VLAN0020": {
+      "blocking": 0,
+      "listening": 0,
+      "learning": 0,
+      "forwarding": 2,
+      "active": 2
+    },
+    "VLAN0030": {
+      "blocking": 0,
+      "listening": 0,
+      "learning": 0,
+      "forwarding": 1,
+      "active": 1
+    }
+  },
+  "mode": "rapid-pvst",
+  "totals": {
+    "instances": 3,
+    "blocking": 0,
+    "listening": 0,
+    "learning": 0,
+    "forwarding": 7,
+    "active": 7
+  },
+  "root_bridge_for": []
+}

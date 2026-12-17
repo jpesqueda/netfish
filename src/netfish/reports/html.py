@@ -22,7 +22,9 @@ from typing import Any
 _STATUS_CLASS = {
     "PASS": "ok", "SUCCESS": "ok", "SKIP": "muted", "COLLECTED": "muted",
     "NOT_APPLICABLE": "muted", "NOT_ASSESSED": "muted", "EXPECTED": "exp",
-    "WARNING": "warn", "CHANGE": "warn", "PARTIAL": "warn", "UNSUPPORTED": "warn",
+    "WARNING": "orng", "CHANGE": "warn", "PARTIAL": "warn", "UNSUPPORTED": "warn",
+    "UNVERIFIED": "muted", "VERIFIED": "ok", "PARTIALLY_VERIFIED": "warn", "MISMATCH": "bad",
+    "INFO": "muted", "CRITICAL": "bad",
     "UNKNOWN": "warn", "FAIL": "bad", "ERROR": "bad",
 }
 _PROBLEM = ("FAIL", "ERROR", "PARTIAL", "UNSUPPORTED", "UNKNOWN")
@@ -30,15 +32,15 @@ _PROBLEM = ("FAIL", "ERROR", "PARTIAL", "UNSUPPORTED", "UNKNOWN")
 _CSS = """
 :root{--bg:#fff;--fg:#1f2328;--muted:#59636e;--line:#d0d7de;--head:#f6f8fa;--card:#fff;
 --ok-bg:#dafbe1;--ok:#116329;--warn-bg:#fff8c5;--warn:#7d4e00;--bad-bg:#ffebe9;--bad:#a40e26;
---exp-bg:#ddf4ff;--exp:#0a5d8f;--mu-bg:#eaeef2;--ins:#e6ffec;--del:#ffebe9;--rep:#fff8c5}
+--exp-bg:#ddf4ff;--exp:#0a5d8f;--mu-bg:#eaeef2;--or-bg:#ffe2c2;--or:#953800;--ins:#e6ffec;--del:#ffebe9;--rep:#fff8c5}
 html[data-theme=dark]{--bg:#0d1117;--fg:#e6edf3;--muted:#9198a1;--line:#30363d;--head:#161b22;
 --card:#161b22;--ok-bg:#12361f;--ok:#7ee787;--warn-bg:#3b2e00;--warn:#e3b341;--bad-bg:#4a1219;
 --bad:#ff7b72;--exp-bg:#0c2d48;--exp:#79c0ff;--mu-bg:#21262d;--ins:#12361f;--del:#4a1219;
---rep:#3b2e00}
+--rep:#3b2e00;--or-bg:#4a2a0a;--or:#ffa657}
 @media (prefers-color-scheme:dark){html:not([data-theme=light]){--bg:#0d1117;--fg:#e6edf3;
 --muted:#9198a1;--line:#30363d;--head:#161b22;--card:#161b22;--ok-bg:#12361f;--ok:#7ee787;
 --warn-bg:#3b2e00;--warn:#e3b341;--bad-bg:#4a1219;--bad:#ff7b72;--exp-bg:#0c2d48;--exp:#79c0ff;
---mu-bg:#21262d;--ins:#12361f;--del:#4a1219;--rep:#3b2e00}}
+--mu-bg:#21262d;--ins:#12361f;--del:#4a1219;--rep:#3b2e00;--or-bg:#4a2a0a;--or:#ffa657}}
 body{font-family:Segoe UI,Helvetica,Arial,sans-serif;margin:24px;color:var(--fg);
 background:var(--bg)}
 h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:28px 0 8px;
@@ -50,7 +52,9 @@ white-space:pre-wrap;word-break:break-all}pre{margin:4px 0;padding:6px;border:1p
 var(--line);background:var(--head);font-size:12px;max-height:480px;overflow:auto}
 .badge{display:inline-block;padding:1px 8px;border-radius:10px;font-weight:600;font-size:12px}
 .ok{background:var(--ok-bg);color:var(--ok)}.warn{background:var(--warn-bg);color:var(--warn)}
-.bad{background:var(--bad-bg);color:var(--bad)}.muted{background:var(--mu-bg);color:var(--muted)}
+.bad{background:var(--bad-bg);color:var(--bad)}.orng{background:var(--or-bg);color:var(--or)}
+details.sec{margin-left:0;border:1px solid var(--line);border-radius:6px;padding:4px 10px}
+.muted{background:var(--mu-bg);color:var(--muted)}
 .exp{background:var(--exp-bg);color:var(--exp)}.big{font-size:16px;padding:3px 14px}
 .cards{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}.group{margin-top:10px}
 .group>span{font-size:12px;color:var(--muted);text-transform:uppercase}
@@ -102,6 +106,17 @@ var th=d.getElementById('nf-theme');if(th){th.addEventListener('click',function(
 var h=d.documentElement,dark=h.getAttribute('data-theme')==='dark'||(!h.getAttribute(
 'data-theme')&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);
 h.setAttribute('data-theme',dark?'light':'dark');});}
+function afl(){var dv=val('af-device'),sc=val('af-section'),rs=val('af-result'),
+sv=val('af-severity'),ch=d.getElementById('af-changed');ch=ch&&ch.checked;
+q('tr.af').forEach(function(r){var ok=(!dv||r.getAttribute('data-device')===dv)&&
+(!sc||r.getAttribute('data-section')===sc)&&(!rs||r.getAttribute('data-status')===rs)&&
+(!sv||r.getAttribute('data-severity')===sv)&&(!ch||r.getAttribute('data-changed')==='1');
+r.hidden=!ok;});q('details.sec').forEach(function(x){var rows=q('tr.af',x);
+if(!rows.length)return;var vis=rows.some(function(r){return !r.hidden;});
+x.hidden=!vis&&!!(dv||sc||rs||sv||ch);if(vis&&(dv||sc||rs||sv||ch))x.open=true;});}
+['af-device','af-section','af-result','af-severity','af-changed'].forEach(function(id){
+var e=d.getElementById(id);if(e){e.addEventListener('input',afl);
+e.addEventListener('change',afl);}});
 q('.js-only').forEach(function(e){e.hidden=false;});})();"""
 
 SCRIPT_HASH = "sha256-" + base64.b64encode(hashlib.sha256(_JS.encode("utf-8")).digest()).decode()
@@ -267,8 +282,8 @@ def _device(dev: Mapping[str, Any]) -> str:
 
 
 def _worst_status(statuses: Iterable[str]) -> str:
-    order = ["COLLECTED", "PASS", "SKIP", "EXPECTED", "UNSUPPORTED", "CHANGE", "WARNING",
-             "PARTIAL", "FAIL", "ERROR"]
+    order = ["COLLECTED", "NOT_APPLICABLE", "INFO", "PASS", "SKIP", "EXPECTED", "UNSUPPORTED",
+             "CHANGE", "WARNING", "UNVERIFIED", "PARTIAL", "FAIL", "ERROR"]
     vals = [s for s in statuses if s in order]
     return max(vals, key=order.index) if vals else "COLLECTED"
 
@@ -294,6 +309,218 @@ def _toolbar(tree: Sequence[Mapping[str, Any]]) -> str:
             + '<button id="nf-expand" type="button">Expand all</button>'
             '<button id="nf-collapse" type="button">Collapse all</button>'
             '<button id="nf-theme" type="button">Light/Dark</button></div>')
+
+
+# --------------------------------------------------------------------------- #
+# Network assurance (semantic comparison, enterprise sections)
+# --------------------------------------------------------------------------- #
+_CHANGED = ("CHANGE", "WARNING", "FAIL")
+
+
+def _af_rows(headers: Sequence[str], rows: Iterable[tuple[Mapping[str, str], Sequence[Any]]],
+             status_cols: Sequence[int] = (0,), mono_cols: Sequence[int] = ()) -> str:
+    """A table whose rows the assurance filters can hide (data-* attributes)."""
+    out = ["<table><thead><tr>", *(f"<th>{_e(h)}</th>" for h in headers), "</tr></thead><tbody>"]
+    n = 0
+    for attrs, row in rows:
+        n += 1
+        data = " ".join(f'data-{_e(k)}="{_e(v)}"' for k, v in attrs.items())
+        cells = []
+        for i, value in enumerate(row):
+            if i in status_cols:
+                cells.append(f"<td>{badge(value)}</td>")
+            elif i in mono_cols:
+                cells.append(f'<td class="mono">{_e(value)}</td>')
+            else:
+                cells.append(f"<td>{_e(value)}</td>")
+        out.append(f'<tr class="af" {data}>' + "".join(cells) + "</tr>")
+    if not n:
+        out.append(f'<tr><td colspan="{len(headers)}" class="meta">none</td></tr>')
+    out.append("</tbody></table>")
+    return "".join(out)
+
+
+def _sec(sec_id: str, title: str, status: str, body: str, sub: str = "") -> str:
+    return (f'<details class="sec" data-section="{_e(sec_id)}"><summary><b>{_e(title)}</b> '
+            f'{badge(status)}{f"<span class=sub>{_e(sub)}</span>" if sub else ""}</summary>'
+            f"{body}</details>")
+
+
+def _assurance_toolbar(a: Mapping[str, Any]) -> str:
+    devices = sorted({str(d["device"]) for d in a.get("devices") or []})
+
+    def select(id_: str, label: str, values: Sequence[tuple[str, str]]) -> str:
+        opts = "".join(f'<option value="{_e(v)}">{_e(t)}</option>' for v, t in values)
+        return f'<select id="{id_}" aria-label="{_e(label)}">{opts}</select>'
+
+    return ('<div class="toolbar js-only" hidden>'
+            + select("af-device", "Device", [("", "All devices"), *((d, d) for d in devices)])
+            + select("af-section", "Feature", [("", "All features"), *(
+                (s["id"], s["title"]) for s in a.get("sections") or [])])
+            + select("af-result", "Result", [("", "All results"), *((r, r) for r in (
+                "FAIL", "UNVERIFIED", "WARNING", "CHANGE", "PASS", "NOT_APPLICABLE"))])
+            + select("af-severity", "Severity", [("", "All severities"), *((v, v) for v in (
+                "critical", "major", "minor", "info"))])
+            + '<label><input id="af-changed" type="checkbox"> Changed objects only</label>'
+            "</div>")
+
+
+def _assurance(report: Mapping[str, Any]) -> list[str]:
+    a = report.get("assurance")
+    if not a:
+        return []
+    parts = [f"<h2>Network assurance {badge(a.get('status'))}</h2>",
+             '<div class="meta">Semantic PRE/POST comparison: identity verification, '
+             "operational rules and counter deltas. UNVERIFIED means the evidence was not "
+             "enough to decide; it is never shown as PASS.</div>",
+             _cards("Results", sorted((k, v) for k, v in (a.get("counts") or {}).items() if v)),
+             _assurance_toolbar(a)]
+    findings = a.get("findings") or []
+    features = a.get("features") or []
+
+    def frows(sec: str) -> list[tuple[dict[str, str], list[Any]]]:
+        return [({"device": f["device"], "section": sec, "status": f["status"],
+                  "severity": f["severity"], "changed": "1" if f["status"] in _CHANGED
+                  else "0"},
+                 [f["status"], f["severity"], f["device"], f["feature"], f.get("object"),
+                  f.get("message"), f.get("pre"), f.get("post")])
+                for f in findings if f["section"] == sec]
+
+    # device identity
+    id_rows = []
+    for d in a.get("devices") or []:
+        ident = d.get("identity") or {}
+        st = str(ident.get("status") or "UNVERIFIED")
+        id_rows.append(({"device": d["device"], "section": "identity", "status": st,
+                         "severity": "critical" if st == "MISMATCH" else "info",
+                         "changed": "1" if ident.get("findings") else "0"},
+                        [st, d["device"], "; ".join(
+                            str(f.get("code") if isinstance(f, Mapping) else f)
+                            for f in ident.get("findings") or []) or "-",
+                         "yes" if ident.get("accepted_by_policy") else "no",
+                         "yes" if d.get("reloaded") else "no" if d.get("reloaded") is False
+                         else "unknown", d.get("elapsed")]))
+    parts.append(_sec("identity", "Device identity", _worst_status(
+        "FAIL" if r[0]["status"] == "MISMATCH" else "PASS" for r in id_rows) if id_rows
+        else "COLLECTED",
+        _af_rows(["Identity", "Device", "Findings", "Accepted by policy", "Reload detected",
+                  "Seconds PRE to POST"], id_rows)
+        + _af_rows(["Result", "Severity", "Device", "Feature", "Object", "Finding", "PRE",
+                    "POST"], frows("identity"), mono_cols=(6, 7))))
+
+    # collection summary
+    coll = report.get("collection") or {}
+    crow = []
+    for side, c in coll.items():
+        for st, n in sorted((c.get("command_statuses") or {}).items()):
+            crow.append((side.upper(), st, n))
+        for dev, counts in sorted((c.get("plans") or {}).items()):
+            crow.append((side.upper(), f"plan {dev}", ", ".join(
+                f"{k} {v}" for k, v in sorted(counts.items()))))
+    parts.append(_sec("collection", "Collection summary", "COLLECTED",
+                      _table(["Snapshot", "Command status / plan", "Count"], crow)))
+
+    val = report.get("validation")
+    vbody = ('<div class="meta">See the Validation section below.</div>' if val else
+             '<div class="meta">no validation rules were run</div>')
+    parts.append(_sec("validation", "Validation summary",
+                      str((val or {}).get("status") or "COLLECTED"), vbody))
+
+    for sec_id, title in (("interfaces", "Interfaces"), ("stp", "STP"),
+                          ("etherchannel", "EtherChannel"), ("vlan", "VLAN"),
+                          ("routing", "Routing"), ("bgp", "BGP"), ("ospf", "OSPF"),
+                          ("cdp", "CDP"), ("lldp", "LLDP"), ("hardware", "Hardware"),
+                          ("environment", "Environment"), ("security", "Security"),
+                          ("system", "System"), ("other", "Other")):
+        feats = [f for f in features if f["section"] == sec_id]
+        if not feats and sec_id in ("system", "other"):
+            continue
+        status = _worst_status([f["status"] for f in feats]) if feats else "NOT_APPLICABLE"
+        body = _af_rows(["Result", "Device", "Feature", "Method", "Findings", "Note"],
+                        [({"device": f["device"], "section": sec_id, "status": f["status"],
+                           "severity": "info", "changed": "1" if f["findings"] else "0"},
+                          [f["status"], f["device"], f["feature"], f.get("method"),
+                           f["findings"], f.get("note")]) for f in feats])
+        body += _af_rows(["Result", "Severity", "Device", "Feature", "Object", "Finding", "PRE",
+                          "POST"], frows(sec_id), mono_cols=(6, 7))
+        parts.append(_sec(sec_id, title, status, body, f"{len(feats)} model(s)"))
+
+    counters = a.get("counters") or []
+    parts.append(_sec("counters", "Counter deltas", _worst_status(
+        [str(c.get("result")) for c in counters]) if counters else "PASS",
+        '<div class="meta">Only counters that changed state are listed; a counter that '
+        "decreased is a reset/reboot/rollover, never an improvement.</div>"
+        + _af_rows(["Result", "Device", "Interface", "Counter", "PRE", "POST", "Delta",
+                    "Rate/s", "Threshold", "Condition", "Note"],
+                   [({"device": c.get("device"), "section": "counters",
+                      "status": str(c.get("result")), "severity": c.get("severity", "info"),
+                      "changed": "1"},
+                     [c.get("result"), c.get("device"), c.get("interface"), c.get("counter"),
+                      c.get("pre"), c.get("post"), c.get("delta"), c.get("rate"),
+                      c.get("threshold"), c.get("condition"), c.get("note")])
+                    for c in counters])
+        + _af_rows(["Result", "Severity", "Device", "Feature", "Object", "Finding", "PRE",
+                    "POST"], frows("counters"), mono_cols=(6, 7)),
+        f"{len(counters)} counter(s) flagged"))
+
+    health = report.get("health") or {}
+    hrows = []
+    for d in health.get("devices") or []:
+        for c in d.get("checks") or []:
+            st = str(c.get("status"))
+            hrows.append(({"device": d.get("device"), "section": "health", "status": st,
+                           "severity": "critical" if c.get("severity") == "critical" and
+                           st == "FAIL" else "major" if st in ("FAIL", "WARNING") else "info",
+                           "changed": "0"},
+                          [st, d.get("device"), c.get("check"), c.get("category"),
+                           c.get("message")]))
+    parts.append(_sec("health", "Health checks", str(health.get("status") or "COLLECTED"),
+                      _af_rows(["Result", "Device", "Check", "Category", "Detail"], hrows)))
+
+    comp = report.get("comparison") or {}
+    cfg = [c for c in comp.get("changes") or [] if c.get("scope") == "config"]
+    parts.append(_sec("config", "Configuration changes", "CHANGE" if cfg else "PASS",
+                      _table(["Device", "Kind", "Path", "Before", "After"],
+                             ([c.get("device"), c.get("kind"), c.get("path"), c.get("before"),
+                               c.get("after")] for c in cfg), mono_cols=(2, 3, 4)),
+                      f"{len(cfg)} line change(s)"))
+    parts.append(_sec("raw", "RAW evidence", "COLLECTED",
+                      '<div class="meta">RAW outputs are in the activity tree (RAW Commands of '
+                      "each device), shown as escaped text. The running configuration is kept "
+                      "only as the backup, with secrets masked.</div>"))
+
+    pc = report.get("parser_coverage") or {}
+    prow = []
+    for dev, info in sorted((pc.get("devices") or {}).items()):
+        if isinstance(info, Mapping):
+            cnt = info.get("counts") or {}
+            prow.append([dev, info.get("platform")] + [cnt.get(k, 0) for k in (
+                "executed", "unsupported", "failed", "parse_parsed", "parse_partially_parsed",
+                "parse_no_parser", "parse_parse_error", "parse_raw_only", "parse_valid_empty")]
+                + [f"{info.get('parse_coverage')}%" if info.get("parse_coverage") is not None
+                   else "-"])
+    parts.append(_sec("coverage", "Parser coverage", "COLLECTED",
+                      '<div class="meta">Unsupported commands (rejected by the device) are '
+                      "counted apart from parse errors.</div>"
+                      + _table(["Device", "Platform", "Executed", "Unsupported", "Failed",
+                                "Parsed", "Partial", "No parser", "Parse error", "RAW only",
+                                "Valid empty", "Parse coverage"], prow)))
+    unsup = [u for c in coll.values() for u in c.get("unsupported") or []]
+    parts.append(_sec("unsupported", "Unsupported commands",
+                      "UNSUPPORTED" if unsup else "PASS",
+                      _table(["Device", "Command", "Status"],
+                             ([u.get("device"), u.get("command"), u.get("status")]
+                              for u in unsup), status_cols=(2,)),
+                      f"{len(unsup)} command(s)"))
+    unv = a.get("unverified") or []
+    parts.append(_sec("unverified", "Unverified results", "UNVERIFIED" if unv else "PASS",
+                      _af_rows(["Result", "Device", "Feature", "Note"],
+                               [({"device": f["device"], "section": f["section"],
+                                  "status": f["status"], "severity": "major", "changed": "0"},
+                                 [f["status"], f["device"], f["feature"], f.get("note")])
+                                for f in unv]),
+                      f"{len(unv)} model(s)"))
+    return parts
 
 
 # --------------------------------------------------------------------------- #
@@ -333,6 +560,8 @@ def render_html(report: Mapping[str, Any]) -> str:
                  ("POST snapshot", badge(post_i.get("status"))),
                  ("Validation coverage", f"{_e(cov.get('required_coverage'))}%" if cov
                   else "no validation"),
+                 ("Network assurance (semantic)", badge(report.get("assurance_status"))
+                  if report.get("assurance_status") else "no PRE/POST comparison"),
                  ("Overall activity status", badge(report.get("status"), big=True)))
     for k, cell in rows_html:  # cells are built from escaped values above
         parts.append(f"<tr><th>{_e(k)}</th><td>{cell}</td></tr>")
@@ -351,6 +580,7 @@ def render_html(report: Mapping[str, Any]) -> str:
             *sorted((chs.get("by_scope") or {}).items())]))
     parts.append(_cards("Collection", [("Errors", summary.get("collection_errors", 0))]))
 
+    parts.extend(_assurance(report))
     parts.append("<h2>Activity tree</h2>")
     parts.append(_toolbar(tree))
     parts.append("".join(_device(d) for d in tree) or '<p class="meta">no devices</p>')

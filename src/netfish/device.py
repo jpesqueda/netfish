@@ -65,6 +65,9 @@ class Device:
         self.capabilities: dict[str, Any] = {}
         #: (CaptureStatus, message) when discovery failed: the device is not contacted
         self.discovery_error: tuple[Any, str] | None = None
+        #: 0.3.1: RAW/parse cache of the current collection cycle (see
+        #: :class:`netfish.collection.context.CollectionContext`); None outside a cycle
+        self.collection: Any = None
 
     def __repr__(self) -> str:
         state = "connected" if self.connected else "disconnected"
@@ -274,6 +277,22 @@ class Device:
         """
         backend = self._require()
         kwargs = {**self.command_kwargs, **kwargs}
+        ctx = self.collection
+        if ctx is not None and reply is None:
+            def cached(c: str) -> str:
+                kw = dict(kwargs)
+                spec = ctx.registry.lookup(self.os, c)
+                tkw = getattr(backend, "timeout_kwarg", None)
+                if spec is not None and spec.timeout and tkw:
+                    current = kw.get(tkw)
+                    if current is None or float(current) < spec.timeout:
+                        kw[tkw] = spec.timeout
+                return str(ctx.execute(lambda cmd, **k: str(backend.send_command(cmd, **k)),
+                                       c, **kw))
+
+            if isinstance(command, str):
+                return cached(command)
+            return {c: cached(c) for c in command}
         if reply is not None:
             sess = self.session
 

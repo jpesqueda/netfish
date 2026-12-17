@@ -25,7 +25,23 @@ discovery cache options, ...).
 | `routing.bgp_sessions` | routing | critical | `bgp` feature: every neighbor established |
 | `routing.ospf_adjacencies` | routing | critical | `ospf` feature: every neighbor FULL or 2WAY |
 | `l2.vlans` | l2 | minor | `vlan` feature: every VLAN active |
-| `environment.status`, `logs.status` | environment, logs | - | collected as raw evidence; **not assessed yet** |
+| `hardware.power_supplies` | hardware | critical | `environment` model (`show environment all`): every present PSU in a good state (0.3.1) |
+| `hardware.fans` | hardware | major | `environment` model: every present fan OK |
+| `hardware.temperature` | hardware | major | `environment` model: the **device's own** sensor state (green/yellow/red); no universal threshold |
+| `hardware.stack` | hardware | major | `stack` model (`show switch`): every member Ready |
+| `interfaces.errors` | interfaces | minor | `interface_counters` or parsed `show interfaces counters errors`: interfaces with error counters > 0 (a single snapshot shows totals, not deltas; use compare for deltas) |
+| `interfaces.flapping` | interfaces | - | `NOT_ASSESSED` unless there is evidence (logs/last-flap); never guessed |
+| `interfaces.optics` | interfaces | major | `transceiver` model: Rx/Tx outside the device's own alarm/warning thresholds |
+| `l2.stp` | l2 | major | `stp` model: inconsistent/blocked-by-error ports |
+| `l2.etherchannel` | l2 | major | `etherchannel` model: members not bundled, bundles down |
+| `system.ntp` | system | minor | `ntp` model: synchronized |
+| `poe.budget` | system | minor | `poe` model: used/available power (WARNING from 80 %, FAIL from 95 % of the budget; `HealthPolicy.poe_warn` / `poe_fail`) |
+| `logs.status` | logs | - | collected as raw evidence; **not assessed yet** |
+
+All checks run offline on a saved snapshot (`netfish health -s <snapshot>`), without
+connecting to the devices again; when a model is missing from the snapshot it is rebuilt
+from the RAW evidence if possible, otherwise the check is `NOT_ASSESSED`. The `health`
+profile collects the commands these checks need.
 
 Thresholds (percent, `warn <= value < fail` is WARNING): `--cpu-warn 70 --cpu-fail 90
 --memory-warn 80 --memory-fail 90`.

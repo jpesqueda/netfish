@@ -1,0 +1,16 @@
+{
+  "space_available": 32708,
+  "vlans": {
+    "10": {
+      "dynamic": 42,
+      "static": 0,
+      "total": 42
+    },
+    "20": {
+      "dynamic": 18,
+      "static": 0,
+      "total": 18
+    }
+  },
+  "total": 60
+}

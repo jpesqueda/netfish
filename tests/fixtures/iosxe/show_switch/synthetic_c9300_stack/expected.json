@@ -1,0 +1,21 @@
+{
+  "members": {
+    "1": {
+      "role": "Active",
+      "mac": "701f.53aa.bb00",
+      "priority": 15,
+      "current": true,
+      "hw_version": "V02",
+      "state": "Ready"
+    },
+    "2": {
+      "role": "Standby",
+      "mac": "701f.53cc.dd00",
+      "priority": 14,
+      "current": false,
+      "hw_version": "V02",
+      "state": "Ready"
+    }
+  },
+  "stack_mac": "701f.53aa.bb00"
+}

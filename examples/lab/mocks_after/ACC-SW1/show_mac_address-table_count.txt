@@ -1,0 +1,14 @@
+
+Mac Entries for Vlan 10:
+---------------------------
+Dynamic Address Count  : 37
+Static  Address Count  : 0
+Total Mac Addresses    : 37
+
+Mac Entries for Vlan 20:
+---------------------------
+Dynamic Address Count  : 18
+Static  Address Count  : 0
+Total Mac Addresses    : 18
+
+Total Mac Address Space Available: 32708

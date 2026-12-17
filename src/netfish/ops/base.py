@@ -37,6 +37,14 @@ class Feature:
     commands: ClassVar[dict[str, tuple[str, ...]]] = {}
     #: rutas que se ignoran por defecto al comparar (contadores, uptime, ...)
     diff_exclude: ClassVar[tuple[str, ...]] = ()
+    # ---- 0.3.1 model metadata ------------------------------------------------------
+    #: version of the structure of ``info`` (bumped on incompatible changes)
+    schema_version: ClassVar[int] = 1
+    #: fields an object of the model can have (reported as supported / missing)
+    fields: ClassVar[tuple[str, ...]] = ()
+    #: report grouping: interfaces, layer2, layer3, neighbors, hardware, system,
+    #: security, poe, platform, general
+    category: ClassVar[str] = "general"
 
     def __init__(self, device: Device | None = None, *, os: str | None = None) -> None:
         self.device = device
@@ -49,6 +57,8 @@ class Feature:
         #: command -> exception, so callers can classify the failure (0.2.0)
         self.failures: dict[str, BaseException] = {}
         self.learned_at: str | None = None
+        #: command -> parser selection outcome (0.3.1, when parsed in a collection cycle)
+        self.parse_notes: dict[str, Any] = {}
 
     def __repr__(self) -> str:
         dev = self.device.name if self.device else "-"
@@ -65,10 +75,11 @@ class Feature:
             )
         return cmds
 
-    def learn(self, outputs: dict[str, str] | None = None) -> Feature:
+    def learn(self, outputs: dict[str, str] | None = None, *, context: Any = None) -> Feature:
         """Ejecuta y parsea los comandos del feature y construye ``info``.
 
         ``outputs`` permite aprender offline a partir de salidas ya capturadas.
+        ``context`` (0.3.1) is a collection cycle context whose parse cache is used.
         """
         if self.device is None and outputs is None:
             raise NetfishError("learn() necesita un device o un dict de outputs")
@@ -78,7 +89,11 @@ class Feature:
                     if cmd not in outputs:
                         raise MissingOutputError(f"no se proporcionó salida para {cmd!r}")
                     self.outputs[cmd] = outputs[cmd]
-                    self.raw[cmd] = _parse_offline(self.os, cmd, outputs[cmd])
+                    if context is not None:
+                        self.raw[cmd] = _parse_in_cycle(context, cmd, outputs[cmd],
+                                                        self.parse_notes)
+                    else:
+                        self.raw[cmd] = _parse_offline(self.os, cmd, outputs[cmd])
                 else:
                     assert self.device is not None
                     # Execute first and keep the raw text, so it is preserved even when
@@ -87,7 +102,11 @@ class Feature:
                     self.outputs[cmd] = text
                     if looks_like_cli_error(text):
                         raise CommandError(cmd, text)
-                    self.raw[cmd] = self.device.parse(cmd, output=text)
+                    ctx = getattr(self.device, "collection", None)
+                    if ctx is not None:
+                        self.raw[cmd] = _parse_in_cycle(ctx, cmd, text, self.parse_notes)
+                    else:
+                        self.raw[cmd] = self.device.parse(cmd, output=text)
             except Exception as exc:  # un comando fallido no aborta todo el learn
                 log.info("learn %s: %r failed: %s", self.name, cmd, exc)
                 self.errors[cmd] = f"{type(exc).__name__}: {exc}"
@@ -111,6 +130,62 @@ class Feature:
         for data in parsed.values():
             merged.update(data)
         return merged
+
+    # ------------------------------------------------------------------ #
+    # Model metadata (0.3.1)
+    # ------------------------------------------------------------------ #
+    def completeness(self) -> str:
+        """COMPLETE, PARTIAL (some commands failed), EMPTY (no objects) or FAILED."""
+        if not self.raw:
+            return "FAILED"
+        if self.errors:
+            return "PARTIAL"
+        if _is_empty(self.info):
+            return "EMPTY"
+        return "COMPLETE"
+
+    def model_meta(self, evidence: dict[str, dict[str, Any]] | None = None, *,
+                   auto: bool = False) -> dict[str, Any]:
+        """Versioned schema, completeness, supported/missing fields and evidence refs.
+
+        Missing fields are fields the model supports that no object has: the
+        device did not print them (or the platform does not have them). They are
+        never filled with invented values.
+        """
+        keys: set[str] = set()
+        _keys(self.info, keys, 0)
+        ev = evidence or {}
+        refs = []
+        try:
+            cmds = self.commands_for(self.os) if self.os else ()
+        except FeatureNotSupportedError:
+            cmds = ()
+        for cmd in cmds:
+            rec = ev.get(cmd)
+            ref: dict[str, Any] = {"command": cmd}
+            if rec is not None:
+                ref.update({k: rec.get(k) for k in ("executed", "checksum", "started_at",
+                                                    "status", "run_id")})
+            ref["parsed"] = cmd in self.raw
+            if cmd in self.errors:
+                ref["error"] = self.errors[cmd]
+            note = self.parse_notes.get(cmd)
+            if note is not None:
+                ref["parser"] = note.parser
+                ref["parse_status"] = note.status.value
+            refs.append(ref)
+        meta: dict[str, Any] = {
+            "feature": self.name, "schema_version": self.schema_version,
+            "category": self.category, "platform": self.os, "collected_at": self.learned_at,
+            "completeness": self.completeness(), "objects": _count_objects(self.info),
+            "supported_fields": list(self.fields),
+            "missing_fields": [f for f in self.fields if f not in keys],
+            "evidence": refs}
+        if auto:
+            meta["auto"] = True
+        if self.parse_notes:
+            meta["_notes"] = {c: n.to_dict() for c, n in self.parse_notes.items()}
+        return meta
 
     # ------------------------------------------------------------------ #
     # Serialización y comparación
@@ -144,6 +219,55 @@ class Feature:
 
         after = other.info if isinstance(other, Feature) else other
         return diff(self.info, after, exclude=[*self.diff_exclude, *(exclude or [])])
+
+
+def _is_empty(value: Any) -> bool:
+    if isinstance(value, dict):
+        return all(_is_empty(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return all(_is_empty(v) for v in value)
+    return value in (None, "", 0, False)
+
+
+def _keys(value: Any, out: set[str], depth: int) -> None:
+    if depth > 5:
+        return
+    if isinstance(value, dict):
+        for k, v in value.items():
+            out.add(str(k))
+            _keys(v, out, depth + 1)
+    elif isinstance(value, list):
+        for v in value:
+            _keys(v, out, depth + 1)
+
+
+def _count_objects(info: Any) -> int:
+    """Objects of a model: entries of its main mapping (heuristic for reports)."""
+    if not isinstance(info, dict):
+        return 0
+    maps = [v for v in info.values() if isinstance(v, dict)]
+    if maps and len(maps) == len(info):  # {name: {...}} - every value is an object
+        return len(info)
+    biggest = max((len(v) for v in maps), default=0)
+    return biggest
+
+
+def _parse_in_cycle(ctx: Any, command: str, output: str, notes: dict[str, Any]
+                    ) -> dict[str, Any]:
+    """Parse through the cycle's parse cache (schema-compatible parsers only)."""
+    from ..parsing import FEATURE_CANDIDATES
+
+    outcome = ctx.parse(command, output, candidates=FEATURE_CANDIDATES)
+    notes[command] = outcome
+    if outcome.data is not None and outcome.status.has_data:
+        return dict(outcome.data)
+    if outcome.exception is not None:
+        raise outcome.exception
+    from ..exceptions import EmptyOutputError, ParserNotFoundError
+
+    if outcome.status.value == "NO_PARSER":
+        raise ParserNotFoundError(ctx.platform, command, [])
+    raise EmptyOutputError(f"{command}: {outcome.error or 'the output produced no data'}")
 
 
 def _parse_offline(os: str, command: str, output: str) -> dict[str, Any]:

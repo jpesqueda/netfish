@@ -1,0 +1,2 @@
+  Interface          Grp  A-F Pri  Time Own Pre State   Master addr/Group addr
+  Vl20                20 IPv4 100     0  N   Y  BACKUP  10.20.0.3(10.20.0.1)

@@ -1,22 +1,44 @@
 # Roadmap
 
-What is planned and **not** available in 0.3.0. Interfaces for some of it exist so that
+What is planned and **not** available in 0.3.1. Interfaces for some of it exist so that
 code can be written against them; they are marked as contracts.
 
-## 0.3.x (follow-ups to 0.3.0)
+## Done in 0.3.1
 
-- More learn features, each with a parser, schema, fixtures and tests (for example
-  `stp`, `etherchannel`, `hsrp`/`vrrp`, `vpc`, `nve`/`vni`, `environment`, `inventory`,
-  `ntp`, `cdp`/`lldp`). Features without a parser are kept as RAW evidence and are not
-  listed as supported.
-- Parsers for environment and logs, so `netfish health` can assess them (today they are
-  `NOT_ASSESSED`).
-- CPU/memory parsers for EOS and F5 for `netfish health`.
-- An advanced comparison engine for interfaces, routing tables and L2 state (counters
-  with tolerances, route churn, per-VLAN membership).
-- A progress bar in the interactive mode during discovery and collection; HTML/Excel
-  output for health checks.
+Enterprise learn models (STP, EtherChannel, HSRP/VRRP, environment, inventory, NTP,
+CDP/LLDP, ...), the semantic comparison engine with counter deltas, environment health
+checks, progress bars in CLI and interactive mode, health checks in the activity HTML
+and Excel reports. See CHANGELOG.
+
+## 0.3.x follow-ups
+
+- Real-output fixtures and a run against real devices / a virtual lab (see
+  docs/testing.md), then raise the evidence level in the support matrix.
+- Parsers for `show ip protocols`, `show lacp neighbor|internal`,
+  `show ntp associations`, `show switch stack-ports summary`, `show license summary`
+  (17.x layout), native `show interfaces counters`, `show spanning-tree detail`.
+- Apply the per-command `timeout:` of profiles at execution time (recorded in the plan
+  only in 0.3.1).
+- Enterprise models for NX-OS (vPC, port-channel, CDP/LLDP, environment) and EOS (MLAG,
+  LLDP, environment).
+- Log parsing (flapping evidence) so `interfaces.flapping` and `logs.status` can be
+  assessed.
 - Optional SNMP identification (only with explicitly given credentials).
+
+## v0.4.0 recommendations (from the 0.3.1 work)
+
+- Build the topology from `netfish.topology.evidence.evidence_from_snapshot()`: it
+  already exposes CDP, LLDP, EtherChannel, interface, switchport/trunk, ARP, MAC, routing
+  neighbor and identity models with provenance, without querying devices.
+- Keep using the verified identity (`assurance.identity`) as the node key: a device whose
+  identity is MISMATCH must not be merged with the previous node.
+- Confirm links only when both ends report each other; CDP/LLDP from one side and
+  ARP/MAC hints stay `inferred`.
+- Cross-device rules can reuse `semantic.SemanticStatus` and the policy loader for
+  thresholds (MTU/speed/duplex consistency, trunk VLAN sets, LACP partners, BGP/OSPF
+  reciprocity).
+- Diagram export (HTML, draw.io, Visio) as optional extras, so the core keeps no graph
+  dependency.
 
 ## 0.4.0: topology, cross-device validation, drift
 

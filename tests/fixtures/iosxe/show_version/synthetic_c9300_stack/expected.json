@@ -1,0 +1,49 @@
+{
+  "version": {
+    "os": "IOS-XE",
+    "version": "17.9.4a",
+    "version_short": "17.9",
+    "xe_version": "17.09.04a",
+    "platform": "Catalyst L3 Switch",
+    "image_id": "CAT9K_IOSXE",
+    "hostname": "ACC-SW1",
+    "uptime": "12 weeks, 3 days, 4 hours, 15 minutes",
+    "system_image": "flash:packages.conf",
+    "last_reload_reason": "Reload Command",
+    "chassis": "C9300-48P",
+    "chassis_sn": "FOC2345X0AB",
+    "processor_type": "X86",
+    "main_mem": "1331521",
+    "rtr_type": "C9300",
+    "curr_config_register": "0x102",
+    "switch_num": {
+      "1": {
+        "active": true,
+        "ports": 65,
+        "model": "C9300-48P",
+        "sw_ver": "17.09.04a",
+        "sw_image": "CAT9K_IOSXE",
+        "mode": "INSTALL",
+        "last_reload_reason": "Reload Command",
+        "mac_address": "70:1f:53:aa:bb:00",
+        "mb_sn": "FOC23451ABC",
+        "model_num": "C9300-48P",
+        "system_sn": "FOC2345X0AB"
+      },
+      "2": {
+        "active": false,
+        "ports": 65,
+        "model": "C9300-48P",
+        "sw_ver": "17.09.04a",
+        "sw_image": "CAT9K_IOSXE",
+        "mode": "INSTALL",
+        "uptime": "12 weeks, 3 days, 4 hours, 17 minutes",
+        "mac_address": "70:1f:53:cc:dd:00",
+        "mb_sn": "FOC23452DEF",
+        "model_num": "C9300-48P",
+        "system_sn": "FOC2345X0CD",
+        "last_reload_reason": "Reload Command"
+      }
+    }
+  }
+}

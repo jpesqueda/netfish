@@ -28,6 +28,26 @@ described as fully supported because a session can be opened:
 None of these levels has been verified by the project against real devices of every
 model and software release; fixtures are samples in the documented output format.
 
+## Collection and validation support in 0.3.1
+
+0.3.1 separates four questions per platform (spec "distinguish connection, RAW, parsing
+and structured validation support"). "Synthetic" means tested only with hand-written
+outputs in the documented format; **no platform has been validated by the project on
+real hardware in 0.3.1**.
+
+| Platform | Discovery confidence | Connection (driver) | RAW collection | Parsing | Structured validation (learn models + semantic rules) | Evidence |
+|---|---|---|---|---|---|---|
+| IOS-XE (Catalyst 9000 family) | HIGH when verified by CLI | yes (`cisco_xe`) | yes | native + NTC + Genie | 30 enterprise models, semantic rules | synthetic C9300 stack lab + fixtures |
+| IOS (IOSv / IOSvL2) | HIGH when verified | yes (`cisco_ios`) | yes | native + NTC + Genie | same models as IOS-XE except `stack`, `device_tracking` | fixtures in IOS format; not run against IOSv |
+| NX-OS (Nexus 9000) | HIGH when verified | yes (`cisco_nxos`) | yes | native (0.3.0 set) + NTC | `interface`, `platform`, `routing`, `bgp`, `ospf`, `vlan`, `arp`, `acl` | fixtures |
+| EOS | HIGH when verified | yes (`arista_eos`) | yes | native (0.3.0 set) + NTC | 0.3.0 set + `ntp` | fixtures + mock lab |
+| IOS-XR, ASA, Junos, FortiOS, PAN-OS | HIGH when verified (fingerprint patterns not tested on real devices) | yes (driver mapped) | yes | NTC where installed | none: RAW outputs compared as text only (no semantic rules) | patterns only |
+| F5 BIG-IP | HIGH when verified | yes (`f5_tmsh`) | yes | TTP (`pool`) | `pool` | fixtures |
+
+Discovery confidence: `HIGH` = identity verified by CLI fingerprint in this run;
+`MEDIUM` = platform given by the user or the cache and not contradicted; `LOW` =
+unverified guess; `UNKNOWN` = not identified.
+
 ## Features per platform
 
 What `device.learn()` / `netfish pre|post -f ...` can collect per platform, and the

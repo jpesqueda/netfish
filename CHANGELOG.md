@@ -3,6 +3,99 @@
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-16
+
+**Netfish v0.3.1 — Intelligent Collection & Enterprise Network Assurance.** Backwards
+compatible with 0.3.0 (snapshot schema 2 with additive keys). Upgrade notes:
+[docs/migration-0.3.1.md](docs/migration-0.3.1.md).
+
+### Added
+- Discovery confidence (`HIGH` / `MEDIUM` / `LOW` / `UNKNOWN`) and `verified` flag in
+  discovery results, the discovery table and the CSV export.
+- Identity verification between PRE and POST (`netfish.assurance.identity`):
+  `VERIFIED`, `PARTIALLY_VERIFIED`, `MISMATCH`, `UNVERIFIED`; stack aware (switchover is
+  not a mismatch, member changes are); expected hardware changes accepted only through
+  the assurance policy (`accepted_by_policy`, never VERIFIED).
+- Command registry (`collection/data/commands.yaml`, `--command-registry`) with
+  equivalent spellings, sensitive/RAW-only flags and the read-only filter; collection
+  plan per device stored in the snapshot and printed by `--dry-run`; per-cycle RAW
+  cache (equivalent commands run once, PRE never reused as POST); evidence records
+  (run/snapshot/device ID, phase, requested/executed command, timestamp, duration,
+  status, checksum); command statuses `SUCCESS`, `UNSUPPORTED`, `NOT_APPLICABLE`,
+  `TIMEOUT`, `AUTH_ERROR`, `CONNECTION_ERROR`, `AUTHORIZATION_ERROR`, `COMMAND_ERROR`,
+  `PARSE_ERROR`, `SKIPPED`.
+- Parser selector native -> plugin -> NTC -> Genie -> RAW with statuses `PARSED`,
+  `PARTIALLY_PARSED`, `NO_PARSER`, `PARSE_ERROR`, `RAW_ONLY`, `VALID_EMPTY`
+  (`--parser-order`); "feature not enabled" answers (`% BGP not active`, ...) are
+  `VALID_EMPTY`; parsed outputs saved under `parsed/`.
+- Auto learn detection: learn models built from the commands that were executed
+  (`--no-auto-learn`), and `netfish features detect --os X -cf FILE` offline.
+- 25 enterprise learn models with schema version, evidence references, supported and
+  missing fields and completeness; native IOS-XE parsers for the enterprise commands
+  (environment, stack, transceivers, EtherChannel, CDP/LLDP detail, port security,
+  802.1X sessions, DHCP snooping, DAI, device tracking, PoE, NTP, HSRP/VRRP, ...).
+- `enterprise` profile (58 IOS-XE commands: the 43 requested plus evaluated extras;
+  shorter NX-OS and EOS lists), classified Required / Optional / Capability dependent /
+  High cost / Sensitive. Profile commands accept `cost`, `sensitive`, `timeout`.
+- Semantic comparison (`netfish.semantic`): PASS / CHANGE / WARNING / FAIL / UNVERIFIED
+  / NOT_APPLICABLE per feature and object, reload detection, counter delta engine
+  (reset, reboot, rollover, missing, units; a decrease is never an improvement; YAML
+  thresholds per counter and interface), `--assurance-policy`.
+- Health checks: `hardware.power_supplies`, `hardware.fans`, `hardware.temperature`,
+  `hardware.stack`, `interfaces.errors`, `interfaces.flapping` (NOT_ASSESSED without
+  evidence), `interfaces.optics`, `l2.stp`, `l2.etherchannel`, `system.ntp`,
+  `poe.budget`; all run offline from a snapshot.
+- Progress bars shared by CLI and interactive mode (Rich optional, plain fallback,
+  `--no-progress`); `--resume` from per-device checkpoints; `--retry-failed [SNAPSHOT]`
+  (bounded, authentication failures skipped unless `--retry-auth`; real timestamps kept
+  and `outside_original_window` flagged); `--command-retries N` (timeouts only, max 3);
+  `post --reuse-pre`.
+- `netfish parsers coverage --snapshot` (unsupported commands never mixed with parse
+  errors).
+- Interactive mode: plan preview, profile list, auto learn detection, discovery and
+  command retries in Advanced Options, retry failed devices after a run, PRE reuse from
+  the manifest in a new session, snapshot parser coverage.
+- Reports: *Network assurance* section (device identity, collection summary,
+  validation summary, interfaces, STP, EtherChannel, VLAN, routing, BGP, OSPF, CDP,
+  LLDP, hardware, environment, security, counter deltas, health checks, configuration
+  changes, RAW evidence, parser coverage, unsupported commands, unverified results) with
+  filters by device, feature, result, severity and changed objects; WARNING orange,
+  UNVERIFIED / NOT_APPLICABLE gray; Excel sheets and JUnit `assurance.<device>` suites;
+  JSON keys `assurance`, `assurance_status`, `parser_coverage`, `collection`.
+- `netfish.topology.evidence`: adjacency models read from a snapshot for the 0.4.0
+  topology builder (no new dependency).
+- `netfish[ntc]` extra; offline enterprise lab `examples/lab/testbed_enterprise*.yaml`
+  (synthetic C9300 stack, before/after a simulated failure);
+  `examples/policies/assurance-policy.yaml`.
+
+### Changed
+- `netfish compare` prints `Semantic comparison:` and `Assurance status:`; the exit
+  code can only become stricter (semantic FAIL -> 1, UNVERIFIED -> 4 when the 0.3.0
+  result is PASS). Reports follow the same rule.
+- The health placeholder `environment.status` is replaced by the hardware checks.
+- HTML reports: WARNING is orange (was yellow).
+- Discovery CSV: new last column `confidence`.
+
+### Security
+- Collection stays read-only (configuration commands are rejected by the registry).
+- Passwords are never written to manifests, checkpoints, logs or reports; the PRE
+  settings stored for `--reuse-pre` hold the username only.
+- `show running-config` is stored only as the backup (owner-only permissions where the
+  OS allows it) and masked in every report; RAW outputs are HTML-escaped and the HTML
+  keeps its strict Content-Security-Policy.
+
+### Known limitations
+- Tested only with synthetic outputs and mock devices: **no real device and no
+  real-output fixture** was used for 0.3.1 (see docs/testing.md for the manual
+  validation procedure). Fixtures for C9400/C9500, IOSv/IOSvL2, N9K and EOS enterprise
+  commands are pending.
+- No parser yet for `show ip protocols`, `show lacp neighbor|internal`,
+  `show ntp associations`, `show switch stack-ports summary`; `show license summary`
+  (17.x layout) fails the NTC template: they stay RAW evidence.
+- The per-command `timeout:` of a profile is recorded in the plan but not applied yet.
+- Interface flapping and logs are `NOT_ASSESSED`.
+- Enterprise models are IOS / IOS-XE only; NX-OS and EOS keep the 0.3.0 models.
+
 ## [0.3.0] - 2026-12-11
 
 Intelligent device discovery and network assurance. Includes the 0.2.1 reliability and

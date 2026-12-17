@@ -1,9 +1,12 @@
 """Contracts for topology discovery, cross-device validation and drift (planned: 0.4.0).
 
-**Not implemented in 0.3.0.** These data models and protocols fix the interfaces that
-the 0.4.0 topology builder, cross-device rules and drift detection will implement, so
-other modules can be written against them. Nothing here collects or infers links yet,
-and ``netfish topology`` / ``netfish drift`` only say that they are planned.
+**Not implemented in 0.3.x.** Since 0.3.1, :mod:`netfish.topology.evidence` reads the
+adjacency models (CDP, LLDP, EtherChannel, interfaces, identity, ...) from a saved
+snapshot, so the builder will not have to query devices again. These data models and
+protocols fix the interfaces that the 0.4.0 topology builder, cross-device rules and
+drift detection will implement, so other modules can be written against them. Nothing
+here collects or infers links yet, and ``netfish topology`` / ``netfish drift`` only
+say that they are planned.
 
 Design rules the implementation must keep:
 
