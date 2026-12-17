@@ -54,6 +54,13 @@
 | `netfish.health` | health checks on a snapshot, offline |
 | `netfish.reports` | one report model rendered as HTML/Excel/JSON/JUnit |
 | `netfish.topology.evidence` | reads CDP/LLDP/EtherChannel/interface/identity models from a snapshot for the 0.4.0 builder |
+| `netfish.parsing.registry` | (0.3.2) parser registry and metadata across all backends; theoretical coverage |
+| `netfish.parsing.schemas` | (0.3.2) schema catalog (`parsing/data/schemas.yaml`), normalization of any backend result to netfish objects, compatibility, field policies |
+| `netfish.parsing.user` | (0.3.2) user-defined parsers from registered directories (regex / TextFSM / trusted Python) |
+| `netfish.genie_derived` | (0.3.2) parsers adapted from genieparser (Apache-2.0) that parse a RAW string without pyATS/Genie |
+| `netfish.normalize` | (0.3.2) normalizers (interfaces, MAC, IP, VLAN, states, numbers, speed, memory, temperature, durations) |
+| `netfish.assurance.commands` | (0.3.2) PRE/POST comparison per device, command, object and field; RAW and configuration fallbacks |
+| `netfish.rawnorm` / `netfish.config_tree` | (0.3.2) conservative RAW normalization; hierarchical running-config parsing and comparison |
 
 ## Principles
 

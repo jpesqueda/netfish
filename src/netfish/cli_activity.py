@@ -701,6 +701,12 @@ def _collect(args: argparse.Namespace) -> int:
     phase = args.cmd
     activity = _activity(args.output, args.change)
     reuse_pre: Path | None = None
+    if phase == "post" and args.pre and not (args.host or args.host_file or args.testbed) \
+            and not getattr(args, "reuse_pre", False):
+        # 0.3.2: "netfish post --pre DIR -u admin" reuses the PRE settings
+        args.reuse_pre = True
+        if str(args.output) == "." and not args.change:
+            args.output = _activity_base(Path(args.pre))
     if phase == "post" and getattr(args, "reuse_pre", False):
         reuse_pre = _apply_reuse_pre(args, activity)
         activity = _activity(args.output, args.change)
@@ -729,10 +735,13 @@ def _collect(args: argparse.Namespace) -> int:
             except (RegistryError, OSError) as exc:
                 raise TestbedError(f"--command-registry {f}: {exc}") from exc
     profile = load_profile(args.profile) if args.profile else None  # validated up front
-    features = list(dict.fromkeys(args.features or ([] if profile else DEFAULT_FEATURES)))
+    commands = _commands(args)
+    # 0.3.2 Custom Commands Mode: a command list without profile or -f runs ONLY those
+    # commands (plus discovery); default learn features are added only without both.
+    features = list(dict.fromkeys(args.features or (
+        [] if profile or commands else DEFAULT_FEATURES)))
     for f in features:
         get_feature(f)  # unknown feature -> error before connecting
-    commands = _commands(args)
     backup = True if args.backup else None  # None: the profile decides
     base: Snapshot | None = None
     retry_only: list[str] = []
@@ -1099,6 +1108,18 @@ def _wait_convergence(args: argparse.Namespace, activity: Any, collect: Callable
                           ("Convergence evidence", str(root))]
         print(f"    waiting {args.convergence_interval:g}s before the next collection...")
         _sleep(args.convergence_interval)
+
+
+def _activity_base(pre_dir: Path) -> Path:
+    """Base directory (-o) of the activity that holds ``pre_dir``."""
+    from .snapshot import Snapshot
+
+    root = pre_dir.resolve().parent
+    try:
+        change = Snapshot.load(pre_dir, verify=False).change_id
+    except SnapshotError:
+        change = None
+    return root.parent if change and root.name == change else root
 
 
 def _activity(output: Path, change: str | None) -> Any:

@@ -109,6 +109,8 @@ class AssurancePolicy:
     counter_overrides: dict[str, dict[str, CounterThreshold]] = field(default_factory=dict)
     ignore_interfaces: list[str] = field(default_factory=list)
     source: str | None = None
+    #: 0.3.2: ``commands:`` section (netfish.assurance.commands.CommandPolicy)
+    commands: Any = None
 
     # ------------------------------------------------------------------ #
     @classmethod
@@ -117,7 +119,8 @@ class AssurancePolicy:
         data = data or {}
         if not isinstance(data, Mapping):
             raise PolicyError("an assurance policy must be a YAML mapping")
-        unknown = set(data) - {"identity", "reload_expected", "semantic", "counters"}
+        unknown = set(data) - {"identity", "reload_expected", "semantic", "counters",
+                               "commands"}
         if unknown:
             raise PolicyError(f"unknown policy sections {sorted(unknown)}")
         pol = cls(source=source)
@@ -143,6 +146,12 @@ class AssurancePolicy:
                 str(n): CounterThreshold.from_dict(s or {}, f"counters.interfaces.{pattern}.{n}")
                 for n, s in (specs or {}).items()}
         pol.ignore_interfaces = [str(p) for p in cnt.get("ignore_interfaces") or []]
+        from ..assurance.commands import CommandPolicy, CommandPolicyError
+
+        try:
+            pol.commands = CommandPolicy.from_dict(data.get("commands"))
+        except (CommandPolicyError, TypeError, ValueError) as exc:
+            raise PolicyError(str(exc)) from exc
         return pol
 
     @classmethod
@@ -175,7 +184,8 @@ class AssurancePolicy:
                     "thresholds": {k: v.to_dict() for k, v in self.counter_thresholds.items()},
                     "interfaces": {p: {k: v.to_dict() for k, v in s.items()}
                                    for p, s in self.counter_overrides.items()},
-                    "ignore_interfaces": list(self.ignore_interfaces)}}
+                    "ignore_interfaces": list(self.ignore_interfaces)},
+                "commands": self.commands.to_dict() if self.commands is not None else None}
 
 
 __all__ = ["DEFAULT_ERROR_COUNTERS", "DEFAULT_SEMANTIC_THRESHOLDS", "AssurancePolicy",

@@ -13,7 +13,11 @@
     netfish compare --pre CHG12345/Pre_Checks --post CHG12345/Post_Checks
     netfish pre    -hf hosts.csv -u admin --change CHG12345 --profile upgrade -b
     netfish reparse --snapshot CHG12345/Pre_Checks
-    netfish profiles list | features list | parsers list
+    netfish profiles list | features list | parser list
+    netfish parser find --os iosxe --command "show device-tracking database"
+    netfish parser test --os iosxe --command "show lacp neighbor" --raw output.txt
+    netfish parser coverage --os iosxe -cf commands.txt
+    netfish parser reparse --snapshot ./snapshots/Pre_Checks
     netfish --version
 
 Exit codes of learn/diff (see docs/exit-codes.md):
@@ -132,9 +136,10 @@ def _build() -> argparse.ArgumentParser:
 
     for noun, what in (("profiles", "activity profiles"), ("features", "learnable features"),
                        ("parsers", "parsers per platform")):
-        np = sub.add_parser(noun, help=f"List {what}")
+        np = sub.add_parser(noun, help=f"List {what}",
+                            aliases=["parser"] if noun == "parsers" else [])
         nsub = np.add_subparsers(dest="action", required=True)
-        nsub.add_parser("list", help=f"List {what}")
+        lp = nsub.add_parser("list", help=f"List {what}")
         if noun == "features":
             det = nsub.add_parser("detect", help="Learn models that a command file can build "
                                                  "(auto learn detection, offline)")
@@ -148,7 +153,7 @@ def _build() -> argparse.ArgumentParser:
         if noun == "parsers":
             from . import cli_parsers
 
-            cli_parsers.add_actions(nsub)
+            cli_parsers.add_actions(nsub, lp)
 
     from . import cli_health
 
@@ -312,8 +317,16 @@ def _select(tbobj: Any, names: list[str]) -> list[Any]:
     return [tbobj[n] for n in names] if names else list(tbobj)
 
 
+def cli_parsers_actions() -> tuple[str, ...]:
+    from .cli_parsers import ACTIONS
+
+    return ACTIONS
+
+
 def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
-    if args.cmd == "parsers" and args.action in ("audit", "test", "coverage"):
+    if args.cmd == "parser":
+        args.cmd = "parsers"
+    if args.cmd == "parsers" and args.action in cli_parsers_actions():
         from . import cli_parsers
 
         return cli_parsers.dispatch(args)

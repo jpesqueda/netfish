@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netfish"
-version = "0.3.1"
+version = "0.3.2"
 description = "Network change assurance and test automation, 100% native on Windows: PRE/POST snapshots, validation, reports, golden baselines, parsers, learn and a test runner."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -82,7 +82,7 @@ Issues = "https://github.com/jpesqueda/netfish/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-netfish = ["py.typed", "parsers/**/templates/*.ttp", "parsers/**/templates/*.textfsm", "profiles/data/*.yaml", "collection/data/*.yaml"]
+netfish = ["py.typed", "parsers/**/templates/*.ttp", "parsers/**/templates/*.textfsm", "profiles/data/*.yaml", "collection/data/*.yaml", "parsing/data/*.yaml", "genie_derived/NOTICE", "genie_derived/LICENSE-genieparser.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -349,11 +349,9 @@ def pre_menu(ui: UI, s: Session) -> None:
     c = Collect(**{k: v for k, v in vars(s.last).items()})
     c.source = ask_source(ui, s, "PRE ACTIVITY SNAPSHOT")
     c.username, password = ask_credentials(ui, s, c.source)
+    _collection_mode(ui, c, "PRE ACTIVITY SNAPSHOT")
     c.platform = ui.ask("Platform (auto = detect)", c.platform or "auto")
     c.platform = "" if c.platform.lower() == "auto" else c.platform
-    c.profile = _ask_profile(ui, c.profile)
-    cf = ui.path("Command file", c.command_file or None, required=False)
-    c.command_file = str(cf) if cf else ""
     c.backup = ui.confirm("Configuration backup", c.backup)
     c.change = ui.ask("Change ID", c.change or None)
     c.output = ui.ask("Output directory", c.output or ".")
@@ -382,6 +380,26 @@ def pre_menu(ui: UI, s: Session) -> None:
     if code in (0, 1, 3, 4):
         s.last_pre = str(_activity_root(c) / "Pre_Checks")
         _retry_failed(ui, c, "pre", Path(s.last_pre), password)
+
+
+def _collection_mode(ui: UI, c: Collect, title: str) -> str:
+    """0.3.2: Default mode, Custom Commands or Profile-based collection."""
+    choice = ui.menu(title, [
+        ("1", "Default mode (interface and platform models)"),
+        ("2", "Custom Commands (only the commands of a file, no profile)"),
+        ("3", "Profile-based collection")], subtitle="Collection mode")
+    if choice == "1":
+        c.profile, c.command_file, c.features = "", "", ""
+    elif choice == "2":
+        c.profile, c.features = "", ""
+        c.command_file = str(ui.path("Command file (one show command per line)",
+                                     c.command_file or None))
+    else:
+        c.profile = _ask_profile(ui, c.profile)
+        cf = ui.path("Also run the commands of a file (optional)", c.command_file or None,
+                     required=False)
+        c.command_file = str(cf) if cf else ""
+    return choice
 
 
 def _activity_root(c: Collect) -> Path:
@@ -418,13 +436,21 @@ def post_menu(ui: UI, s: Session) -> None:
         coll = m.get("collection")
         stored = coll if isinstance(coll, dict) and (
             coll.get("testbed") or coll.get("inventory")) else None
-        if base.source is None and stored:
+        mode = ui.menu("POST ACTIVITY SNAPSHOT", [
+            ("1", "Reuse PRE settings"), ("2", "Custom Commands"),
+            ("3", "Profile-based collection")], subtitle="Collection mode")
+        if mode == "1" and base.source is None and stored:
             # no memory of this session, but the PRE manifest has its settings
-            ui.kv([("Stored PRE settings", "profile, command files, options (no passwords)")])
+            ui.kv([("Stored PRE settings", "devices, commands, profile, options "
+                                           "(no passwords)")])
             if ui.confirm("Reuse PRE settings stored in the snapshot (--reuse-pre)", True):
                 _post_reuse_pre(ui, s, pre_dir, stored)
                 return
-        reuse = base.source is not None and ui.confirm("Reuse PRE settings", True)
+        reuse = mode == "1" and base.source is not None
+        if mode == "1" and not reuse:
+            ui.warn("the PRE settings cannot be reused; give them below")
+    else:
+        mode = ""
     if reuse:
         c = Collect(**vars(base))
         assert c.source is not None
@@ -434,9 +460,17 @@ def post_menu(ui: UI, s: Session) -> None:
                     "unless you give one below")
         c = Collect(**vars(s.last))
         c.source = ask_source(ui, s, "POST ACTIVITY SNAPSHOT")
-        c.profile = ui.ask("Activity profile (- for default features)", c.profile or None)
-        cf = ui.path("Command file", c.command_file or None, required=False)
-        c.command_file = str(cf) if cf else ""
+        if mode == "2":
+            c.profile, c.features = "", ""
+            c.command_file = str(ui.path("Command file (one show command per line)",
+                                         c.command_file or None))
+        elif mode == "3":
+            c.profile = _ask_profile(ui, c.profile)
+            cf = ui.path("Also run the commands of a file (optional)",
+                         c.command_file or None, required=False)
+            c.command_file = str(cf) if cf else ""
+        else:
+            _collection_mode(ui, c, "POST ACTIVITY SNAPSHOT")
         c.change = ui.ask("Change ID", c.change or None)
         c.output = ui.ask("Output directory", c.output or ".")
         if m and (m.get("profile") or "") != c.profile:
@@ -710,13 +744,29 @@ def reports_menu(ui: UI, s: Session) -> None:
 def parser_menu(ui: UI, s: Session) -> None:
     while True:
         choice = ui.menu("PARSER TOOLS", [
-            ("1", "List Available Parsers"), ("2", "List Learn Features"),
+            ("1", "List Parsers"), ("2", "List Learn Features"),
             ("3", "Parser Coverage Audit"), ("4", "Parse RAW Output"), ("5", "Test Parser"),
-            ("6", "Reparse Snapshot"), ("7", "Snapshot Parser Coverage"),
-            ("8", "Detect Learn Models from Command File")])
+            ("6", "Re-parse Snapshot"), ("7", "Snapshot Parser Coverage"),
+            ("8", "Detect Learn Models from Command File"), ("9", "Find Parser"),
+            ("10", "Analyze Command Coverage"), ("11", "Register Custom Parser")])
         try:
             if choice == "1":
-                run_cli(ui, ["parsers", "list"])
+                os_name = ui.ask("Platform (- for all)", s.last.platform or "iosxe")
+                run_cli(ui, ["parser", "list", *(["--os", os_name] if os_name else [])])
+            elif choice == "9":
+                os_name = ui.ask("Platform", s.last.platform or "iosxe")
+                cmd = ui.ask("Command", "show version")
+                run_cli(ui, ["parser", "find", "--os", os_name, "--command", cmd])
+            elif choice == "10":
+                os_name = ui.ask("Platform", s.last.platform or "iosxe")
+                cf = ui.path("Command file", s.last.command_file or None)
+                run_cli(ui, ["parser", "coverage", "--os", os_name, "-cf", str(cf)])
+            elif choice == "11":
+                d = ui.path("Parser directory (YAML definitions)")
+                trust = ui.confirm("Also load Python parser plugins from it (runs their code)",
+                                   False)
+                run_cli(ui, ["parser", "register", str(d), *(["--trust-python"] if trust
+                                                             else [])])
             elif choice == "2":
                 run_cli(ui, ["features", "list"])
             elif choice == "3":
@@ -730,7 +780,8 @@ def parser_menu(ui: UI, s: Session) -> None:
                 if choice == "4":
                     run_cli(ui, ["parse", "--os", os_name, "--command", cmd, "--file", str(raw)])
                 else:
-                    run_cli(ui, ["parsers", "test", "--os", os_name, "-c", cmd, "-f", str(raw)])
+                    run_cli(ui, ["parser", "test", "--os", os_name, "-c", cmd, "--raw",
+                                 str(raw)])
             elif choice == "7":
                 snap = ui.path("Snapshot", s.last_post or s.last_pre or None)
                 run_cli(ui, ["parsers", "coverage", "--snapshot", str(snap)])

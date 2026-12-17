@@ -1,0 +1,320 @@
+# Netfish common data models (0.3.2) - how the result of each parser backend is
+# turned into one comparable model.
+#
+#   command      canonical command (aliases come from the command registry)
+#   platforms    netfish platforms
+#   schema       netfish schema id + version; two results are comparable only when
+#                they normalize to the same schema id
+#   primary_key  fields that identify one object (stable operational identifier)
+#   kind         state | neighbor | table | counters | system (comparison defaults)
+#   fields       field -> normalizer (netfish.normalize.NORMALIZERS)
+#   dynamic      field -> policy: volatile (recorded, never a change), counter
+#                (monotonic; a decrease is a reset), error_counter (an increase is a
+#                WARNING), uptime (a decrease is a restart/flap -> WARNING), gauge
+#   critical     transitions that need a look: {field, from: [values], status}
+#   removed      status of an object present in PRE and missing in POST
+#   sources      per backend: path (native dict, {name} captures a key) or rows (NTC /
+#                user tables), map (backend field -> netfish field), drop (fields
+#                that only one backend has and that carry no operational meaning)
+#
+# Backends: native, genie_native, genie (optional), ntc, user.
+
+- command: show interfaces status
+  platforms: [ios, iosxe]
+  schema: interfaces.status.v1
+  primary_key: [interface]
+  kind: state
+  fields: {interface: interface, oper_status: state, vlan: vlan, duplex: lower, speed_mbps: speed_mbps, description: text}
+  critical: [{field: oper_status, from: [up], status: WARNING}]
+  removed: WARNING
+  sources:
+    native: {path: "interfaces.{interface}", map: {name: description, status: oper_status, speed: speed_mbps}}
+    ntc: {map: {port: interface, name: description, status: oper_status, vlan_id: vlan, speed: speed_mbps}, drop: [fc_mode]}
+
+- command: show interfaces description
+  platforms: [ios, iosxe]
+  schema: interfaces.description.v1
+  primary_key: [interface]
+  kind: state
+  fields: {interface: interface, status: state, protocol: state, description: text}
+  critical: [{field: protocol, from: [up], status: WARNING}]
+  sources:
+    native: {path: "interfaces.{interface}"}
+    ntc: {map: {port: interface}}
+
+- command: show ip interface brief
+  platforms: [ios, iosxe, eos]
+  schema: interfaces.ip_brief.v1
+  primary_key: [interface]
+  kind: state
+  fields: {interface: interface, ip_address: ip, status: state, protocol: state}
+  critical: [{field: protocol, from: [up], status: WARNING}]
+  removed: WARNING
+  sources:
+    native: {path: "interface.{interface}", drop: [interface_is_ok, method]}
+    ntc: {map: {proto: protocol}}
+
+- command: show interfaces link
+  platforms: [ios, iosxe]
+  schema: interfaces.link.v1
+  primary_key: [interface]
+  kind: state
+  fields: {interface: interface, name: text, down_time: duration_s, up_time: duration_s}
+  dynamic: {down_time: volatile, up_time: uptime}
+  sources:
+    genie_native: {path: "interfaces.{interface}"}
+    genie: {path: "interfaces.{interface}"}
+    ntc: {map: {port: interface, downtime: down_time, uptime: up_time}, drop: [since]}
+
+- command: show interfaces counters
+  platforms: [ios, iosxe]
+  schema: interfaces.counters.v1
+  primary_key: [interface]
+  kind: counters
+  fields: {interface: interface}
+  sources:
+    genie_native: {path: "interfaces.{interface}"}
+
+- command: show interfaces switchport
+  platforms: [ios, iosxe]
+  schema: interfaces.switchport.v1
+  primary_key: [interface]
+  kind: state
+  fields: {interface: interface, switchport: bool, admin_mode: lower, oper_mode: lower, access_vlan: vlan, native_vlan: vlan, voice_vlan: lower}
+  sources:
+    native: {path: "interfaces.{interface}"}
+    ntc: {map: {mode: oper_mode, switchport_negotiation: negotiation}, drop: [switchport_monitor]}
+
+- command: show vlan brief
+  platforms: [ios, iosxe, eos]
+  schema: vlan.brief.v1
+  primary_key: [vlan]
+  kind: state
+  fields: {vlan: vlan, name: text, status: lower}
+  critical: [{field: status, from: [active], status: WARNING}]
+  removed: WARNING
+  sources:
+    native: {path: "vlan.{vlan}", map: {vlan_name: name, vlan_status: status}, drop: [interfaces]}
+    ntc: {map: {vlan_id: vlan, vlan_name: name}, drop: [interfaces]}
+
+- command: show cdp neighbors detail
+  platforms: [ios, iosxe, nxos]
+  schema: cdp.neighbors.v1
+  primary_key: [local_interface, device_id, remote_interface]
+  kind: neighbor
+  fields: {local_interface: interface, remote_interface: interface, device_id: text, platform: text}
+  dynamic: {holdtime: volatile}
+  removed: WARNING
+  sources:
+    native: {path: "neighbors.{_}"}
+    ntc: {map: {neighbor_name: device_id, neighbor_interface: remote_interface, mgmt_address: management_addresses, neighbor_description: software_version}}
+
+- command: show lldp neighbors detail
+  platforms: [ios, iosxe]
+  schema: lldp.neighbors.v1
+  primary_key: [local_interface, system_name, port_id]
+  kind: neighbor
+  fields: {local_interface: interface, port_id: interface, system_name: text, chassis_id: mac}
+  dynamic: {time_remaining: volatile, holdtime: volatile}
+  removed: WARNING
+  sources:
+    native: {path: "neighbors.{_}"}
+    ntc: {map: {neighbor_name: system_name, neighbor_port_id: port_id, neighbor_interface: port_description, neighbor_description: system_description}}
+
+- command: show etherchannel summary
+  platforms: [ios, iosxe]
+  schema: etherchannel.summary.v1
+  primary_key: [port_channel]
+  kind: state
+  fields: {port_channel: interface, protocol: lower}
+  critical: [{field: status, from: [up], status: WARNING}]
+  removed: WARNING
+  sources:
+    native: {path: "port_channels.{port_channel}"}
+
+- command: show lacp neighbor
+  platforms: [ios, iosxe]
+  schema: lacp.neighbor.v1
+  primary_key: [port_channel, interface]
+  kind: neighbor
+  fields: {port_channel: interface, interface: interface, partner_id: mac}
+  dynamic: {age: volatile}
+  removed: WARNING
+  sources:
+    genie_native: {path: "interfaces.{port_channel}.members.{interface}"}
+    genie: {path: "interfaces.{port_channel}.members.{interface}"}
+
+- command: show lacp internal
+  platforms: [ios, iosxe]
+  schema: lacp.internal.v1
+  primary_key: [port_channel, interface]
+  kind: state
+  fields: {port_channel: interface, interface: interface}
+  critical: [{field: bundled, from: [true], status: WARNING}]
+  removed: WARNING
+  sources:
+    genie_native: {path: "interfaces.{port_channel}.members.{interface}"}
+    genie: {path: "interfaces.{port_channel}.members.{interface}"}
+
+- command: show ntp associations
+  platforms: [ios, iosxe]
+  schema: ntp.associations.v1
+  primary_key: [peer]
+  kind: neighbor
+  fields: {peer: ip}
+  dynamic: {receive_time: volatile, delay: volatile, offset: volatile, jitter: volatile, reach: volatile}
+  critical: [{field: mode, from: [synchronized], status: WARNING}]
+  removed: WARNING
+  sources:
+    genie_native: {path: "peer.{peer}.local_mode.{local_mode}"}
+    genie: {path: "peer.{peer}.local_mode.{local_mode}"}
+
+- command: show switch stack-ports summary
+  platforms: [iosxe]
+  schema: stack.ports.v1
+  primary_key: [stackport_id]
+  kind: state
+  dynamic: {link_changes_count: error_counter}
+  critical: [{field: port_status, from: [OK], status: WARNING}, {field: link_ok, from: ["Yes"], status: WARNING}]
+  removed: WARNING
+  sources:
+    genie_native: {path: "stackports.{stackport_id}"}
+    genie: {path: "stackports.{stackport_id}"}
+
+- command: show switch
+  platforms: [iosxe]
+  schema: stack.members.v1
+  primary_key: [switch]
+  kind: state
+  fields: {switch: number, mac: mac, priority: number, state: lower, role: lower}
+  critical: [{field: state, from: [ready], status: WARNING}]
+  removed: WARNING
+  sources:
+    native: {path: "members.{switch}", drop: [current]}
+    ntc: {map: {mac_address: mac, version: hw_version}, drop: [status1, status2, neighbor1, neighbor2]}
+
+- command: show inventory
+  platforms: [ios, iosxe, nxos, eos]
+  schema: hardware.inventory.v1
+  primary_key: [name]
+  kind: table
+  fields: {name: text, description: text, pid: text, vid: text, serial: text}
+  removed: WARNING
+  sources:
+    native: {path: "items.{name}"}
+    ntc: {map: {descr: description, sn: serial}}
+
+- command: show ip dhcp snooping binding
+  platforms: [ios, iosxe]
+  schema: dhcp_snooping.binding.v1
+  primary_key: [vlan, mac, ip]
+  kind: table
+  fields: {mac: mac, ip: ip, vlan: vlan, interface: interface}
+  dynamic: {lease_sec: volatile}
+  sources:
+    native: {path: "bindings.{mac}"}
+    ntc: {map: {ip_address: ip, mac_address: mac, vlan_id: vlan, lease: lease_sec}}
+
+- command: show device-tracking database
+  platforms: [iosxe]
+  schema: device_tracking.v1
+  primary_key: [interface, vlan, ip, mac]
+  kind: table
+  fields: {ip: ip, mac: mac, vlan: vlan, interface: interface, state: lower}
+  dynamic: {age: volatile, time_left: volatile}
+  sources:
+    native: {path: "entries.{_}"}
+
+- command: show ip arp
+  platforms: [ios, iosxe]
+  schema: arp.v1
+  primary_key: [vrf, ip]
+  kind: table
+  fields: {ip: ip, mac: mac, interface: interface}
+  dynamic: {age: volatile}
+  sources:
+    native: {path: "interfaces.{interface}.ipv4.neighbors.{ip}", map: {link_layer_address: mac}, drop: [origin]}
+    ntc: {map: {ip_address: ip, mac_address: mac}}
+
+- command: show standby brief
+  platforms: [ios, iosxe]
+  schema: hsrp.brief.v1
+  primary_key: [interface, group]
+  kind: state
+  fields: {interface: interface, group: number, priority: number, state: lower, virtual_ip: ip, preempt: bool}
+  critical: [{field: state, from: [active, standby], status: WARNING}]
+  removed: WARNING
+  sources:
+    native: {path: "groups.{_}"}
+    ntc: {map: {virtual_ip_address: virtual_ip}}
+
+- command: show spanning-tree root
+  platforms: [ios, iosxe]
+  schema: stp.root.v1
+  primary_key: [vlan]
+  kind: state
+  fields: {vlan: vlan, root_mac: mac, root_priority: number, root_cost: number, root_port: interface}
+  sources:
+    native: {path: "vlans.{vlan}", drop: [is_root]}
+    ntc: {map: {vlan_id: vlan, priority: root_priority, root_id: root_mac, fwd_dly: forward_delay}}
+
+- command: show authentication sessions
+  platforms: [ios, iosxe]
+  schema: auth.sessions.v1
+  primary_key: [interface, mac]
+  kind: table
+  fields: {interface: interface, mac: mac, method: lower, domain: lower, status: lower}
+  dynamic: {session_id: volatile}
+  sources:
+    native: {path: "sessions.{_}", drop: [authorized]}
+    ntc: {map: {mac_address: mac, session: session_id}}
+
+- command: show ip eigrp neighbors
+  platforms: [ios, iosxe]
+  schema: eigrp.neighbors.v1
+  primary_key: [as, ip]
+  kind: neighbor
+  fields: {as: number, ip: ip, interface: interface}
+  dynamic: {hold: volatile, uptime: uptime, srtt_ms: volatile, rto_ms: volatile, q_count: volatile, seq: volatile}
+  removed: WARNING
+  sources:
+    native: {path: "as.{as}.neighbors.{ip}"}
+    ntc: {map: {ip_address: ip, srtt: srtt_ms, rto: rto_ms, q_cnt: q_count, seq_num: seq}}
+
+- command: show license summary
+  platforms: [iosxe]
+  schema: license.summary.v1
+  primary_key: [license]
+  kind: table
+  fields: {count: number}
+  critical: [{field: status, from: ["IN USE"], status: WARNING}]
+  sources:
+    genie_native: {path: "license_usage.{_}"}
+
+- command: show device-tracking policies
+  platforms: [iosxe]
+  schema: device_tracking.policies.v1
+  primary_key: [target, policy_name, feature]
+  kind: table
+  sources:
+    genie_native: {path: "policies.{_}"}
+    genie: {path: "policies.{_}"}
+
+- command: show version
+  platforms: [ios, iosxe]
+  schema: system.version.v1
+  primary_key: [hostname]
+  kind: system
+  fields: {uptime: duration_s}
+  dynamic: {uptime: uptime, uptime_years: volatile, uptime_weeks: volatile, uptime_days: volatile, uptime_hours: volatile, uptime_minutes: volatile}
+  sources:
+    native: {path: "version"}
+
+- command: show clock
+  platforms: [ios, iosxe, nxos, eos]
+  schema: system.clock.v1
+  primary_key: [timezone]
+  kind: system
+  dynamic: {time: volatile, dayweek: volatile, day: volatile, month: volatile, year: volatile}
+  sources:
+    ntc: {}

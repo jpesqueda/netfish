@@ -273,6 +273,8 @@ class Snapshot:
     collection: dict[str, Any] = field(default_factory=dict)
     #: collection attempts (initial run, retries, resumes)
     attempts: list[dict[str, Any]] = field(default_factory=list)
+    #: 0.3.2: offline re-parsing record (original vs updated parser per command)
+    reparse_info: dict[str, Any] = field(default_factory=dict)
     #: set by :meth:`load`
     integrity: IntegrityReport | None = None
 
@@ -472,6 +474,7 @@ class Snapshot:
             "parsing": self.parsing,
             "collection": self.collection,
             "attempts": self.attempts,
+            **({"reparse": self.reparse_info} if self.reparse_info else {}),
             "layout": layout,
             # 0.1.x compatible keys
             "devices": devices,
@@ -578,6 +581,7 @@ class Snapshot:
             parsing=dict(manifest.get("parsing") or {}),
             collection=dict(manifest.get("collection") or {}),
             attempts=list(manifest.get("attempts") or []),
+            reparse_info=dict(manifest.get("reparse") or {}),
         )
         for dev, lay in manifest.get("layout", {}).items():
             ddir = ensure_within(root, root / lay["dir"])
@@ -1242,13 +1246,22 @@ def _run_command(dev: Device, command: str, out: dict[str, str],
     return ItemCapture(duration=elapsed)
 
 
-def reparse(snapshot: Snapshot | str | Path, *, verify: bool = True) -> Snapshot:
+def reparse(snapshot: Snapshot | str | Path, *, verify: bool = True,
+            selector: Any = None, commands: bool = True) -> Snapshot:
     """Rebuild the features of a snapshot from its saved raw outputs, offline.
 
     Returns a **new** snapshot (new ``snapshot_id``, ``source_snapshot`` set to
     the original) with the current parsers' results; the original is untouched.
     Devices that failed to connect keep their original record. Features whose
     raw outputs were not saved (0.1.x snapshots) are ``MISSING_DATA``.
+
+    0.3.2: the RAW outputs of the collected commands are parsed again with the
+    current parser selection (``selector``, default: the shared one) and the
+    manifest key ``reparse`` records, per command, the original and updated
+    parser, schema and status, the time and the source snapshot. Identities,
+    plans, evidence records and collection settings are carried over so the
+    result can be compared like the original. The RAW evidence is copied
+    byte for byte; the original snapshot is never written.
     """
     from .ops import get_feature
 
@@ -1262,7 +1275,12 @@ def reparse(snapshot: Snapshot | str | Path, *, verify: bool = True) -> Snapshot
         expected_devices=list(src.expected_devices or src.devices),
         expected_features=list(src.expected_features),
         expected_commands=list(src.expected_commands),
+        identities=dict(src.identities), discovery=dict(src.discovery),
+        capabilities=dict(src.capabilities), plans=dict(src.plans),
+        evidence=dict(src.evidence), collection=dict(src.collection),
+        evidence_only=list(src.evidence_only), backups=dict(src.backups),
     )
+    changes: list[dict[str, Any]] = []
     for name, rec in src.records().items():
         new = DeviceCapture(name=name, os=rec.os, connect_status=rec.connect_status,
                             error=rec.error, commands=dict(rec.commands))
@@ -1294,11 +1312,55 @@ def reparse(snapshot: Snapshot | str | Path, *, verify: bool = True) -> Snapshot
             new.features[feat] = ItemCapture(
                 CaptureStatus.PARTIAL if obj.errors else CaptureStatus.SUCCESS, None,
                 time.perf_counter() - f0, dict(obj.errors))
+        if rec.backup is not None:
+            new.backup = rec.backup
         for cmd, item in rec.commands.items():
             if not item.ok:
                 out.errors.setdefault(name, {})[cmd] = item.error or item.status.value
+        if commands:
+            _reparse_commands(src, out, name, rec, selector, changes)
     out.duration = time.perf_counter() - t0
+    from datetime import datetime, timezone
+
+    out.reparse_info = {
+        "reparsed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "source_snapshot": src.snapshot_id or None,
+        "source_netfish_version": src.netfish_version,
+        "netfish_version": out.netfish_version,
+        "parser_order": list(getattr(selector, "order", ()) or ()) or None,
+        "commands": changes,
+        "summary": {
+            "reparsed": len(changes),
+            "parser_changed": sum(1 for c in changes if c["parser_changed"]),
+            "status_changed": sum(1 for c in changes
+                                  if c["original"].get("status") != c["updated"].get("status")),
+        },
+    }
     return out
+
+
+def _reparse_commands(src: Snapshot, out: Snapshot, name: str, rec: DeviceCapture,
+                      selector: Any, changes: list[dict[str, Any]]) -> None:
+    from .parsing import get_selector
+
+    sel = selector or get_selector()
+    for cmd, item in rec.commands.items():
+        if not item.ok or cmd not in src.commands.get(name, {}):
+            continue
+        before = dict((src.parsing.get(name) or {}).get(cmd) or {})
+        outcome = sel.parse(rec.os, cmd, src.commands[name][cmd])
+        after = outcome.to_dict()
+        out.parsing.setdefault(name, {})[cmd] = after
+        if outcome.status.has_data and outcome.data is not None:
+            out.parsed.setdefault(name, {})[cmd] = outcome.data
+        keys = ("status", "parser", "parser_version", "schema", "normalization_version")
+        changes.append({
+            "device": name, "command": cmd,
+            "original": {k: before.get(k) for k in keys},
+            "updated": {k: after.get(k) for k in keys},
+            "parser_changed": before.get("parser") != after.get("parser")
+            or before.get("parser_version") != after.get("parser_version"),
+        })
 
 
 # --------------------------------------------------------------------------- #
@@ -1363,6 +1425,8 @@ class ComparisonReport:
     compatibility: dict[str, Any] | None = None
     #: 0.3.1 semantic comparison (:class:`netfish.semantic.SemanticReport`)
     semantic: Any = None
+    #: 0.3.2 command comparison (:class:`netfish.assurance.commands.CommandAssuranceReport`)
+    command_assurance: Any = None
 
     def __bool__(self) -> bool:
         """True when at least one change was found (0.1.x semantics)."""
@@ -1409,7 +1473,19 @@ class ComparisonReport:
                 return ExitCode.FAILED
             if self.assurance_status == "UNVERIFIED":
                 return ExitCode.INCOMPLETE
+        # 0.3.2: the command comparison may also only make it stricter
+        if self.command_assurance is not None and code in (ExitCode.OK, ExitCode.FAILED):
+            cmd_status = self.command_assurance.status.value
+            if cmd_status == "FAIL":
+                return ExitCode.FAILED
+            if cmd_status == "UNVERIFIED" and code is ExitCode.OK:
+                return ExitCode.INCOMPLETE
         return code
+
+    @property
+    def command_status(self) -> str | None:
+        """0.3.2 command comparison result (PASS, CHANGE, WARNING, FAIL, UNVERIFIED...)."""
+        return self.command_assurance.status.value if self.command_assurance else None
 
     def __str__(self) -> str:
         lines: list[str] = []
@@ -1435,11 +1511,17 @@ class ComparisonReport:
             lines.append("")
             lines.append("Semantic comparison:")
             lines.extend("  " + ln for ln in self.semantic.lines())
+        if self.command_assurance is not None and self.command_assurance.results:
+            lines.append("")
+            lines.append("Command comparison (structured first, RAW fallback):")
+            lines.extend("  " + ln for ln in self.command_assurance.lines())
         lines.append("")
         lines.append(f"Overall status: {self.status.value} "
                      f"({self.compared} compared, {len(self.issues)} issue(s))")
         if self.semantic is not None:
             lines.append(f"Assurance status: {self.assurance_status}")
+        if self.command_assurance is not None and self.command_assurance.results:
+            lines.append(f"Command comparison status: {self.command_status}")
         return "\n".join(lines)
 
     def to_dict(self) -> dict[str, Any]:
@@ -1463,6 +1545,9 @@ class ComparisonReport:
             "config": {dev: d.to_dict() for dev, d in self.config_diffs.items()},
             "assurance_status": self.assurance_status,
             "semantic": self.semantic.to_dict() if self.semantic is not None else None,
+            "command_status": self.command_status,
+            "command_comparison": self.command_assurance.to_dict()
+            if self.command_assurance is not None else None,
         }
 
 
@@ -1627,4 +1712,8 @@ def compare(
         report.semantic = semantic_compare(
             b, a, policy=assurance_policy, legacy=report,
             identities=(report.compatibility or {}).get("identities") if policy else None)
+        from .assurance.commands import compare_commands
+
+        report.command_assurance = compare_commands(
+            b, a, policy=getattr(assurance_policy, "commands", None))
     return report

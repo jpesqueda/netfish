@@ -3,6 +3,73 @@
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.2] - 2026-12-17
+
+**Netfish v0.3.2 — Hybrid Parser Engine & Custom Snapshot Assurance.** Backwards
+compatible with 0.3.1 snapshots (schema 2, additive keys); behavior changes are listed in
+[docs/migration-0.3.2.md](docs/migration-0.3.2.md).
+
+### Added
+- Custom Commands Mode: `netfish pre -hf hosts.txt -cf commands.txt -u admin` collects
+  only the listed read-only commands (no profile, change ID or YAML needed);
+  `netfish post --pre DIR` reuses the PRE hosts and commands without storing or reading
+  passwords; interactive PRE/POST menus (Default / Custom Commands / Profile-based,
+  Reuse PRE).
+- Hybrid parser engine: order `user, native, genie_native, plugin, ntc, genie`, RAW
+  fallback; `--parser-order` / `$NETFISH_PARSER_ORDER`; new parse status `UNSUPPORTED`;
+  an empty result is success only for an empty table; aliases resolved through the
+  command registry; schema, normalization version and provenance recorded per result.
+- Genie-derived native parsers (`netfish.genie_derived`, Apache-2.0, adapted from
+  genieparser 909afac, no pyATS/Genie needed): `show lacp internal`,
+  `show lacp neighbor`, `show interfaces link`, `show interfaces counters`,
+  `show ntp associations`, `show switch stack-ports summary`, `show license summary`,
+  `show device-tracking policies` (IOS-XE). Attribution in each module,
+  `genie_derived/NOTICE`, `genie_derived/LICENSE-genieparser.txt`,
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- Parser registry with metadata (ID, command, aliases, vendor, OS, platforms, backend,
+  versions, schema, primary key, fields, source, license, priority, fixtures,
+  limitations, provenance) and `netfish parser list|find|test|coverage|reparse|register|
+  unregister|dirs|schemas` (`netfish parsers` still works).
+- User-defined parsers (regex, TextFSM, Python) loaded only from registered directories;
+  Python only from directories registered with `--trust-python`; read-only commands only.
+- Common data models: `netfish.normalize` (interfaces, MAC, IP, VLAN, booleans, states,
+  numbers, speed, memory, temperature, durations; missing stays `None`) and a schema
+  catalog (`parsing/data/schemas.yaml`, 27 commands) mapping native, Genie-derived and
+  NTC results to one schema; incompatible schemas give `UNVERIFIED`.
+- Command comparison (`netfish.assurance.commands`): per device, command, object and
+  field, matched by stable keys; dynamic field policies (volatile, counter,
+  error_counter, uptime, gauge); critical transitions and lost neighbors are `WARNING`;
+  `FAIL` only from explicit policy rules; execution, parser, comparison and validation
+  statuses kept separately; `commands:` section in `--assurance-policy`.
+- RAW fallback with conservative normalization (`netfish.rawnorm`) and validation
+  `UNVERIFIED`; hierarchical `show running-config` comparison (`netfish.config_tree`):
+  sections, order-sensitive ACLs/route-maps/prefix-lists, secrets masked.
+- Offline re-parse with traceability (`reparse` manifest key: original vs new status,
+  parser, version, schema per command).
+- Reports: HTML *Command comparison* section (per device/command collapsible PRE/POST
+  RAW, parsed data, differences, execution, parser and validation; filters;
+  expand/collapse all; escaped and redacted), parser coverage summary with documented
+  denominator; Excel sheets *Command comparison*, *Object changes*, *RAW differences*,
+  *Coverage summary*; JSON `command_comparison`.
+- Docs: parser registry, supported commands matrix, platform matrix, custom commands,
+  snapshot comparison, parser development guide, third-party notices, migration guide,
+  CLI examples.
+
+### Changed
+- A command file without a profile no longer adds the default features.
+- Parser coverage excludes `RAW_ONLY` and `UNSUPPORTED` from the denominator.
+- `netfish parser test` uses the hybrid selector.
+
+### Known limitations
+- All parser and workflow tests use synthetic outputs (the offline lab and inline
+  samples), not captures from real devices; no real device was used for 0.3.2.
+- `show ip protocols` has no parser (RAW comparison only); `show spanning-tree detail`
+  is only partially parsed (NTC).
+- The optional real Genie backend (`[genie]`) was not installed or tested for this
+  release; Windows is covered only by the CI matrix (windows-latest), not by a manual run; the suite was run locally on Linux with Python 3.10 and 3.13.
+- The Genie-derived parsers cover IOS-XE layouts; `show license summary` supports the
+  Smart Licensing Using Policy (17.3+) layout only.
+
 ## [0.3.1] - 2026-12-16
 
 **Netfish v0.3.1 — Intelligent Collection & Enterprise Network Assurance.** Backwards

@@ -185,6 +185,7 @@ def build_report(post: Snapshot, *, pre: Snapshot | None = None,
     report["health"] = _health(post)
     report["assurance"] = _assurance(semantic)
     report["parser_coverage"] = _coverage(post)
+    report["command_comparison"] = _command_comparison(pre, post, comparison)
     report["collection"] = _collection(pre, post)
     report["summary"] = _summary(report)
     sanitizer = sanitizer_for(pre, post) if redaction == "sanitized" else None
@@ -428,6 +429,49 @@ def _assurance(semantic: Any) -> dict[str, Any] | None:
             "features": features, "findings": findings, "counters": counters,
             "unverified": [f for f in features if f["status"] == "UNVERIFIED"],
             "sections": [{"id": k, "title": t} for k, t in SECTIONS]}
+
+
+MAX_REPORT_RAW_LINES = 2000
+
+
+def _clip(text: str | None) -> str | None:
+    if text is None:
+        return None
+    lines = text.splitlines()
+    if len(lines) <= MAX_REPORT_RAW_LINES:
+        return text
+    return "\n".join(lines[:MAX_REPORT_RAW_LINES]) + \
+        f"\n... ({len(lines) - MAX_REPORT_RAW_LINES} more lines in the snapshot)"
+
+
+def _command_comparison(pre: Snapshot | None, post: Snapshot,
+                        comparison: ComparisonReport | None) -> dict[str, Any] | None:
+    """0.3.2 per device and command: execution, parser, comparison and validation,
+    with PRE/POST RAW and parsed data (masked like every other report string)."""
+    ca = getattr(comparison, "command_assurance", None) if comparison is not None else None
+    if ca is None:
+        return None
+    from ..collection.registry import get_registry
+
+    data: dict[str, Any] = dict(ca.to_dict())
+    for r in data["results"]:
+        dev, cmd = r["device"], r["command"]
+        spec = get_registry().lookup(r.get("platform") or "", cmd)
+        sensitive = bool(spec is not None and spec.sensitive)
+        for side, snap in (("pre", pre), ("post", post)):
+            if snap is None:
+                continue
+            raw = snap.commands.get(dev, {}).get(cmd)
+            r[f"{side}_raw"] = None if sensitive and raw is not None else _clip(raw)
+            if sensitive and raw is not None:
+                r[f"{side}_raw_note"] = "sensitive output: not included in reports"
+            parsed = snap.parsed.get(dev, {}).get(cmd)
+            r[f"{side}_parsed"] = None if parsed is None else _clip(json.dumps(
+                parsed, indent=2, ensure_ascii=False, sort_keys=True, default=str))
+        backends = {str(((r.get("parser") or {}).get(s) or {}).get("parser") or "")
+                    .split(":", 1)[0] or "none" for s in ("pre", "post")}
+        r["backends"] = sorted(backends)
+    return data
 
 
 def _coverage(post: Snapshot) -> dict[str, Any] | None:

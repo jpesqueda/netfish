@@ -1,0 +1,19 @@
+Netfish - Genie-derived native parsers
+======================================
+
+The modules in netfish/genie_derived/ contain code derived from Cisco's
+genieparser project:
+
+    genieparser - https://github.com/CiscoTestAutomation/genieparser
+    Copyright (c) 2021 Cisco Systems, Inc. and/or its affiliates
+    Licensed under the Apache License, Version 2.0 (LICENSE-genieparser.txt)
+
+Source revision used: 909afaccc19c9bcfd02de49d6fafd2e831a9631f (2026-12-04).
+
+Every derived module names the original file and class in its header and lists
+the modifications made for netfish (stand-alone parsing of a RAW output, no
+pyATS/Genie/Unicon import, netfish interface normalization, bug fixes). The
+modified files are distributed under the Apache License, Version 2.0.
+
+genieparser does not ship a NOTICE file at that revision; the copyright line
+above is taken from its README.
