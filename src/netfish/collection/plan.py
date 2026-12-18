@@ -48,6 +48,9 @@ class PlanItem:
     alternatives: list[str] = field(default_factory=list)
     cost: str = "normal"
     timeout: float | None = None
+    #: 0.3.2: where ``timeout`` comes from: "explicit" (profile / command file: wins over
+    #: the registry recommendation) or "registry" (recommended, at least the default)
+    timeout_source: str | None = None
     sensitive: bool = False
     raw_only: bool = False
     # --- results ------------------------------------------------------------------
@@ -92,6 +95,8 @@ class PlanItem:
             out["raw_only"] = True
         if self.timeout:
             out["timeout"] = self.timeout
+            if self.timeout_source:
+                out["timeout_source"] = self.timeout_source
         if self.status is not None:
             out["status"] = self.status.value
             out["attempts"] = self.attempts
@@ -109,6 +114,7 @@ class PlanItem:
                    requires=list(data.get("requires") or []),
                    alternatives=list(data.get("alternatives") or []),
                    cost=str(data.get("cost", "normal")), timeout=data.get("timeout"),
+                   timeout_source=data.get("timeout_source"),
                    sensitive=bool(data.get("sensitive", False)),
                    raw_only=bool(data.get("raw_only", False)),
                    executed=data.get("executed"), attempts=int(data.get("attempts", 0)),
@@ -196,6 +202,7 @@ class PlanBuilder:
                 alternatives=list(spec.alternatives) if spec else [],
                 cost=spec.cost if spec else "normal",
                 timeout=spec.timeout if spec else None,
+                timeout_source="registry" if spec and spec.timeout else None,
                 sensitive=self.registry.is_sensitive(plat, command),
                 raw_only=bool(spec and spec.raw_only))
             self._by_key[key] = item
@@ -205,8 +212,10 @@ class PlanBuilder:
             item.decision, item.reason = "RUN", ""
         item.add_request(" ".join(command.split()), source, required=required and
                          decision == "RUN")
-        if timeout is not None:
-            item.timeout = max(item.timeout or 0, timeout)
+        if timeout is not None:  # an explicit timeout replaces the registry recommendation
+            item.timeout = timeout if item.timeout_source != "explicit" else max(
+                item.timeout or 0, timeout)
+            item.timeout_source = "explicit"
         if sensitive:
             item.sensitive = True
         if cost is not None and cost == "high":
@@ -225,7 +234,8 @@ def build_plan(device: str, platform: str, *, features: Sequence[str] = (),
                optional_features: Iterable[str] = (), commands: Sequence[str] = (),
                profile: Any = None, backup_command: str | None = None,
                decide: Any = None, registry: CommandRegistry | None = None,
-               capabilities_known: bool = False) -> CollectionPlan:
+               capabilities_known: bool = False,
+               command_timeouts: Mapping[str, float] | None = None) -> CollectionPlan:
     """Build the plan of one device.
 
     ``features`` are learn features (their commands come from the feature
@@ -251,7 +261,8 @@ def build_plan(device: str, platform: str, *, features: Sequence[str] = (),
         for cmd in cmds:
             pb.request(cmd, f"feature:{feat}", required=feat not in opt)
     for cmd in commands:
-        pb.request(cmd, "user", required=True)
+        pb.request(cmd, "user", required=True,
+                   timeout=(command_timeouts or {}).get(cmd))
     if profile is not None:
         for pc in profile.commands_for(platform):
             decision = decide(pc) if decide is not None else None

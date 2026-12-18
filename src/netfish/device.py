@@ -281,14 +281,15 @@ class Device:
         if ctx is not None and reply is None:
             def cached(c: str) -> str:
                 kw = dict(kwargs)
-                spec = ctx.registry.lookup(self.os, c)
                 tkw = getattr(backend, "timeout_kwarg", None)
-                if spec is not None and spec.timeout and tkw:
+                applied = None
+                if tkw:
                     current = kw.get(tkw)
-                    if current is None or float(current) < spec.timeout:
-                        kw[tkw] = spec.timeout
+                    applied = ctx.timeout_for(c, float(current) if current else None)
+                    if applied:
+                        kw[tkw] = applied
                 return str(ctx.execute(lambda cmd, **k: str(backend.send_command(cmd, **k)),
-                                       c, **kw))
+                                       c, applied_timeout=applied, **kw))
 
             if isinstance(command, str):
                 return cached(command)

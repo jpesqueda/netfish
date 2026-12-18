@@ -43,4 +43,17 @@ and reports. What changes for you:
 10. **Snapshots**: `netfish parser reparse` adds a `reparse` manifest key; older netfish
     versions ignore it.
 
-No new required dependency. NTC (`[ntc]`) and Genie (`[genie]`) stay optional.
+11. **`netfish topology` and `netfish diagram`** are now real commands (0.3.1 printed
+    "planned"). Scripts that relied on their exit code 2 must be updated. The
+    `netfish.topology` contracts of 0.3.1 (`Node`, `Link`, `Topology`, protocols) are
+    kept; the new models are `NetworkTopology`, `DeviceNode`, `TopologyLink`.
+    `netfish drift` is still planned (0.4.0).
+12. **Main menu**: new entries `[10]` and `[11]`; Parser Tools has the 0.3.2 layout
+    (1–7) and the previous tools under `[8] More Parser Tools`.
+13. **Per-command timeouts** from profiles and command files are now applied (0.3.1
+    only recorded them). An explicit `timeout:` replaces the registry's recommended
+    value; otherwise the larger of `--timeout` and the recommendation is used.
+14. New built-in profile `topology`; new activity phase folder `Topology_Checks`.
+
+No new required dependency. The diagram exporters use only the standard library;
+Excel needs `[excel]`, PNG needs `cairosvg`. NTC (`[ntc]`) and Genie (`[genie]`) stay optional.

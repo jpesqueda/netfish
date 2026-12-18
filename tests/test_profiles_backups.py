@@ -42,7 +42,7 @@ def test_builtin_profiles_are_valid_and_read_only() -> None:
     profiles = {p.name: p for p in list_profiles()}
     expected = {"full", "upgrade", "reload", "routing", "switching", "interface", "vlan", "bgp",
                 "ospf", "tacacs", "aaa", "datacenter", "vpc", "vxlan", "health", "config",
-                "custom", "enterprise"}
+                "custom", "enterprise", "topology"}
     assert expected == set(profiles)
     for prof in profiles.values():
         assert prof.description

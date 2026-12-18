@@ -137,6 +137,7 @@ class Session:
     pre: Collect | None = None
     last_pre: str = ""
     last_post: str = ""
+    last_topology: str = ""
     rules: str = ""
     expected: str = ""
     discovery_dir: str = "Discovery"
@@ -742,8 +743,175 @@ def reports_menu(ui: UI, s: Session) -> None:
 # [8] Parser tools
 # --------------------------------------------------------------------------- #
 def parser_menu(ui: UI, s: Session) -> None:
+    """[8] Parser tools (0.3.2 layout; the 0.3.1 tools are under [8] More)."""
     while True:
         choice = ui.menu("PARSER TOOLS", [
+            ("1", "List Parsers"), ("2", "Find Parser"), ("3", "Test Parser"),
+            ("4", "Analyze Command Coverage"), ("5", "Re-parse Snapshot"),
+            ("6", "Register Custom Parser"), ("7", "Parser Compatibility Matrix"),
+            ("8", "More Parser Tools")])
+        try:
+            if choice == "8":
+                more_parser_menu(ui, s)
+                continue
+            if choice == "1":
+                os_name = ui.ask("Platform (- for all)", s.last.platform or "iosxe")
+                run_cli(ui, ["parser", "list", *(["--os", os_name] if os_name else [])])
+            elif choice == "2":
+                os_name = ui.ask("Platform", s.last.platform or "iosxe")
+                cmd = ui.ask("Command", "show version")
+                run_cli(ui, ["parser", "find", "--os", os_name, "--command", cmd])
+            elif choice == "3":
+                os_name = ui.ask("Platform", s.last.platform or "iosxe")
+                cmd = ui.ask("Command", "show version")
+                raw = ui.path("RAW output file")
+                run_cli(ui, ["parser", "test", "--os", os_name, "-c", cmd, "--raw", str(raw)])
+            elif choice == "4":
+                os_name = ui.ask("Platform", s.last.platform or "iosxe")
+                cf = ui.path("Command file", s.last.command_file or None)
+                run_cli(ui, ["parser", "coverage", "--os", os_name, "-cf", str(cf)])
+            elif choice == "5":
+                snap = ui.path("Snapshot", s.last_pre or None)
+                argv = ["reparse", "--snapshot", str(snap)]
+                out = ui.ask("New snapshot directory (the original is never modified)")
+                if out:
+                    argv += ["--output", out]
+                dev = ui.ask("Only these devices (comma-separated)")
+                if dev:
+                    argv += [x for d in dev.split(",") if d.strip()
+                             for x in ("--device", d.strip())]
+                run_cli(ui, argv)
+            elif choice == "6":
+                d = ui.path("Parser directory (YAML definitions / TextFSM templates)")
+                trust = ui.confirm("Also load Python parser plugins from it (runs their code)",
+                                   False)
+                run_cli(ui, ["parser", "register", "--path", str(d),
+                             *(["--trust-python"] if trust else [])])
+            else:
+                plats = ui.ask("Platforms (comma-separated)", "iosxe,ios,nxos,eos")
+                cf = ui.path("Command file (empty: enterprise profile)", required=False)
+                argv = ["parser", "matrix", "--os", plats]
+                if cf:
+                    argv += ["-cf", str(cf)]
+                run_cli(ui, argv)
+            _pause(ui)
+        except Back:
+            continue
+
+
+# --------------------------------------------------------------------------- #
+# [10] Network diagrams & topology, [11] cross-device assurance (0.3.2)
+# --------------------------------------------------------------------------- #
+def _topology_source(ui: UI, s: Session, title: str) -> tuple[list[str], str | None]:
+    """Arguments for the topology source, and the password for a live collection."""
+    choice = ui.menu(title, [("1", "Collect now (read-only, topology profile)"),
+                             ("2", "Existing snapshot"), ("3", "Saved topology JSON")],
+                     subtitle="Topology source")
+    if choice == "2":
+        snap = ui.path("Snapshot directory", s.last_post or s.last_pre or None)
+        return ["--snapshot", str(snap)], None
+    if choice == "3":
+        topo = ui.path("Topology JSON", s.last_topology or None)
+        s.last_topology = str(topo)
+        return ["--topology", str(topo)], None
+    source = ask_source(ui, s, title)
+    username, password = ask_credentials(ui, s, source)
+    argv = [*source.args()]
+    if username:
+        argv += ["-u", username]
+    out = ui.ask("Output base directory", ".")
+    argv += ["-o", out or ".", "--overwrite"]
+    if ui.confirm("Expand to discovered neighbors (needs an authorized CIDR scope)", False):
+        scope = ui.ask("Authorized scope (CIDRs, comma-separated)", required=True)
+        argv += ["--recursive", *[x for c in scope.split(",") if c.strip()
+                                  for x in ("--scope", c.strip())]]
+        argv += ["--max-depth", str(ui.integer("Maximum depth", 1, 1)),
+                 "--max-devices", str(ui.integer("Maximum devices", 50, 1))]
+    s.last.source = source
+    if username:
+        s.last.username = username
+    return argv, password
+
+
+def diagrams_menu(ui: UI, s: Session) -> None:
+    formats = {"1": "json,html", "2": "html,vsdx,drawio", "3": "html,vsdx,drawio",
+               "4": "html,vsdx,drawio,json", "5": "html", "6": "vsdx", "7": "drawio",
+               "8": "html", "9": "all,xlsx"}
+    while True:
+        choice = ui.menu("NETWORK DIAGRAMS", [
+            ("1", "Discover Network Topology"), ("2", "Generate Physical Diagram"),
+            ("3", "Generate Logical Diagram"), ("4", "Generate Diagram from Snapshot"),
+            ("5", "Open Saved Topology"), ("6", "Export to Microsoft Visio"),
+            ("7", "Export to Draw.io"), ("8", "Generate Interactive HTML"),
+            ("9", "Export All Formats")])
+        try:
+            if choice == "4":
+                snap = ui.path("Snapshot directory", s.last_post or s.last_pre or None)
+                src, password = ["--snapshot", str(snap)], None
+            elif choice == "5":
+                topo = ui.path("Topology JSON", s.last_topology or None)
+                s.last_topology = str(topo)
+                src, password = ["--topology", str(topo)], None
+                run_cli(ui, ["topology", "show", *src])
+                if not ui.confirm("Export it as an interactive HTML diagram", True):
+                    _pause(ui)
+                    continue
+            else:
+                src, password = _topology_source(ui, s, "NETWORK DIAGRAMS")
+            cmd = ["topology", "discover"] if choice == "1" else ["diagram"]
+            argv = [*cmd, *src, "-F", formats[choice]]
+            if choice == "3":
+                argv += ["--view", "logical"]
+            elif choice in ("4", "9"):
+                argv += ["--view", "both"]
+            layout = ui.ask("Layout (automatic, hierarchical, spine-leaf, force-directed, "
+                            "radial, ring, grid)", "automatic")
+            if layout and layout != "automatic":
+                argv += ["--layout", layout]
+            group = ui.ask("Group by (site, role, vendor, family; empty: none)")
+            if group:
+                argv += ["--group-by", group]
+            dest = ui.ask("Output directory (default: next to the evidence)")
+            if dest:
+                argv += ["--dest", dest]
+            if ui.confirm("Leave out management IPs, serials and descriptions (sharing)",
+                          False):
+                argv.append("--redact")
+            run_cli(ui, argv, password)
+            _pause(ui)
+        except Back:
+            continue
+
+
+def assurance_menu(ui: UI, s: Session) -> None:
+    areas = {"1": "all", "2": "l2", "3": "l3", "4": "etherchannel", "5": "redundancy",
+             "6": "risks", "7": "all"}
+    while True:
+        choice = ui.menu("CROSS-DEVICE ASSURANCE", [
+            ("1", "Validate All Links"), ("2", "Validate Layer 2 Consistency"),
+            ("3", "Validate Layer 3 Adjacencies"), ("4", "Validate EtherChannel / LACP"),
+            ("5", "Validate Network Redundancy"), ("6", "Detect Single Points of Failure"),
+            ("7", "Generate Assurance Report")])
+        try:
+            src, password = _topology_source(ui, s, "CROSS-DEVICE ASSURANCE")
+            argv = ["topology", "validate", *src, "--only", areas[choice],
+                    "-F", "html,json,xlsx" if choice == "7" else "json"]
+            rules = ui.path("Rules file (YAML, optional)", required=False)
+            if rules:
+                argv += ["--rules", str(rules)]
+            if choice == "7":
+                dest = ui.ask("Output directory (default: next to the evidence)")
+                if dest:
+                    argv += ["--dest", dest]
+            run_cli(ui, argv, password)
+            _pause(ui)
+        except Back:
+            continue
+
+
+def more_parser_menu(ui: UI, s: Session) -> None:
+    while True:
+        choice = ui.menu("MORE PARSER TOOLS", [
             ("1", "List Parsers"), ("2", "List Learn Features"),
             ("3", "Parser Coverage Audit"), ("4", "Parse RAW Output"), ("5", "Test Parser"),
             ("6", "Re-parse Snapshot"), ("7", "Snapshot Parser Coverage"),
@@ -951,10 +1119,12 @@ MAIN_MENU = [
     ("3", "Compare Snapshots"), ("4", "Validate Network State"),
     ("5", "Network Health Check"), ("6", "Golden Snapshots"), ("7", "Generate Reports"),
     ("8", "Parser Tools"), ("9", "Manage Testbeds"),
+    ("10", "Network Diagrams & Topology"), ("11", "Cross-Device Assurance"),
 ]
 HANDLERS: dict[str, Callable[[UI, Session], None]] = {
     "1": pre_menu, "2": post_menu, "3": compare_menu, "4": validate_menu, "5": health_menu,
     "6": golden_menu, "7": reports_menu, "8": parser_menu, "9": testbeds_menu,
+    "10": diagrams_menu, "11": assurance_menu,
 }
 
 

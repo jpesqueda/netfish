@@ -59,8 +59,40 @@ class ParserInfo:
     tested: tuple[str, ...] = ()
     provenance: dict[str, Any] | None = field(default=None, compare=False, hash=False)
 
+    @property
+    def normalization_version(self) -> str | None:
+        """Version of the netfish normalization applied to this parser's output."""
+        from ..normalize import NORMALIZATION_VERSION
+
+        return str(NORMALIZATION_VERSION) if self.schema else None
+
+    @property
+    def evidence_level(self) -> str:
+        """What backs this parser: never claims real devices netfish was not tested on.
+
+        ``fixture`` (netfish test fixtures of RAW outputs), ``upstream-fixture``
+        (Genie-derived: the upstream genieparser unit tests), ``none``.
+        """
+        if self.tested:
+            return "fixture"
+        if self.backend == "genie_native" and self.provenance:
+            return "upstream-fixture"
+        return "none"
+
+    @property
+    def compatibility_status(self) -> str:
+        """``verified`` (fixtures pass in the test suite), ``derived`` or ``declared``."""
+        if self.tested:
+            return "verified"
+        if self.backend == "genie_native":
+            return "derived"
+        return "declared"
+
     def to_dict(self) -> dict[str, Any]:
         out = {k: getattr(self, k) for k in self.__dataclass_fields__}
+        out.update(normalization_version=self.normalization_version,
+                   evidence_level=self.evidence_level,
+                   compatibility_status=self.compatibility_status)
         for k, v in list(out.items()):
             if isinstance(v, tuple):
                 out[k] = list(v)

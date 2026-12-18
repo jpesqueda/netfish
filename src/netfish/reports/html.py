@@ -19,6 +19,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from html import escape
 from typing import Any
 
+from .model import _side_by_side
+
 _STATUS_CLASS = {
     "PASS": "ok", "SUCCESS": "ok", "SKIP": "muted", "COLLECTED": "muted",
     "NOT_APPLICABLE": "muted", "NOT_ASSESSED": "muted", "EXPECTED": "exp",
@@ -121,14 +123,16 @@ x.hidden=!vis&&!!(dv||sc||rs||sv||ch);if(vis&&(dv||sc||rs||sv||ch))x.open=true;}
 var e=d.getElementById(id);if(e){e.addEventListener('input',afl);
 e.addEventListener('change',afl);}});
 function ccf(){var dv=val('cc-device'),cm=val('cc-command').toLowerCase(),be=val('cc-backend'),
-ps=val('cc-pstatus'),cs=val('cc-cstatus'),ch=d.getElementById('cc-changed');ch=ch&&ch.checked;
+ps=val('cc-pstatus'),cs=val('cc-cstatus'),qk=val('cc-quick'),ch=d.getElementById('cc-changed');
+ch=ch&&ch.checked;
 q('details.cmd').forEach(function(x){var ok=(!dv||x.getAttribute('data-device')===dv)&&
 (!cm||x.getAttribute('data-command').indexOf(cm)>=0)&&(!be||(' '+x.getAttribute(
 'data-backends')+' ').indexOf(' '+be+' ')>=0)&&(!ps||(' '+x.getAttribute('data-pstatus')+' ')
 .indexOf(' '+ps+' ')>=0)&&(!cs||x.getAttribute('data-cstatus')===cs)&&(!ch||x.getAttribute(
-'data-changed')==='1');x.hidden=!ok;});q('details.ccdev').forEach(function(x){
+'data-changed')==='1')&&(!qk||(' '+x.getAttribute('data-quick')+' ').indexOf(' '+qk+' ')>=0);
+x.hidden=!ok;});q('details.ccdev').forEach(function(x){
 var vis=q('details.cmd',x).some(function(c){return !c.hidden;});x.hidden=!vis;});}
-['cc-device','cc-command','cc-backend','cc-pstatus','cc-cstatus','cc-changed'].forEach(
+['cc-device','cc-command','cc-backend','cc-pstatus','cc-cstatus','cc-changed','cc-quick'].forEach(
 function(id){var e=d.getElementById(id);if(e){e.addEventListener('input',ccf);
 e.addEventListener('change',ccf);}});
 function ccall(o){q('details.ccdev, details.ccdev details').forEach(function(x){x.open=o;});}
@@ -578,6 +582,10 @@ def _command_section(report: Mapping[str, Any]) -> list[str]:
         f'<select id="cc-cstatus"><option value="">any comparison status</option>'
         f"{opts(cstat)}</select>"
         '<label><input type="checkbox" id="cc-changed"> changed objects only</label>'
+        '<select id="cc-quick" aria-label="Quick filter"><option value="">no quick filter'
+        '</option><option value="changed">changed only</option><option value="failed">'
+        'failed only</option><option value="missing">missing evidence only</option>'
+        '<option value="parser">parser failures only</option></select>'
         '<button type="button" id="cc-expand">expand all</button>'
         '<button type="button" id="cc-collapse">collapse all</button></div>')
     by_dev: dict[str, list[Mapping[str, Any]]] = {}
@@ -635,6 +643,12 @@ def _command_section(report: Mapping[str, Any]) -> list[str]:
                 inner = f"<pre>{_e(text)}</pre>" if text is not None else \
                     f'<div class="meta">{_e(note or "not available")}</div>'
                 parts.append(f"<details><summary>{_e(label)}</summary>{inner}</details>")
+            if r.get("pre_raw") is not None or r.get("post_raw") is not None:
+                parts.append("<details><summary>PRE / POST RAW side by side</summary>"
+                             + _sbs(_side_by_side(str(r.get("pre_raw") or ""),
+                                                  str(r.get("post_raw") or "")))
+                             + "</details>")
+            quick = _quick_tags(r, changed == "1")
             pst = " ".join(sorted({str(pre_p.get("status") or "NONE"),
                                    str(post_p.get("status") or "NONE")}))
             body.append(
@@ -642,13 +656,34 @@ def _command_section(report: Mapping[str, Any]) -> list[str]:
                 f'data-command="{_e(str(r.get("command")).lower())}" '
                 f'data-backends="{_e(" ".join(r.get("backends") or []))}" '
                 f'data-pstatus="{_e(pst)}" data-cstatus="{_e(r.get("status"))}" '
-                f'data-changed="{changed}"><summary>{_e(r.get("command"))} '
+                f'data-changed="{changed}" data-quick="{_e(quick)}">'
+                f'<summary>{_e(r.get("command"))} '
                 f'{badge(r.get("status"))}<span class=sub>{_e(sub)}</span></summary>'
                 + "".join(parts) + "</details>")
         out.append(f'<details class="dev ccdev" open><summary><b>{_e(dev)}</b> '
                    f"{badge(worst_s)}<span class=sub>{len(rs)} command(s)</span></summary>"
                    + "".join(body) + "</details>")
     return out
+
+
+_PARSER_FAILURES = frozenset({"PARSE_ERROR", "PARTIALLY_PARSED", "NO_PARSER"})
+_EXEC_OK = frozenset({"SUCCESS", "COLLECTED", "OK", "PASS", "REUSED"})
+
+
+def _quick_tags(r: Mapping[str, Any], changed: bool) -> str:
+    """Space-separated tags for the quick filter: changed, failed, missing, parser."""
+    tags = ["changed"] if changed else []
+    if r.get("status") == "FAIL" or r.get("validation_status") == "FAIL":
+        tags.append("failed")
+    ex = r.get("execution") or {}
+    if any(str(ex.get(sd) or "MISSING").upper() not in _EXEC_OK for sd in ("pre", "post")) \
+            or r.get("pre_raw") is None or r.get("post_raw") is None:
+        tags.append("missing")
+    par = r.get("parser") or {}
+    if any(str((par.get(sd) or {}).get("status") or "") in _PARSER_FAILURES
+           for sd in ("pre", "post")):
+        tags.append("parser")
+    return " ".join(tags)
 
 
 _CC_RANK = {"NOT_APPLICABLE": 0, "PASS": 1, "CHANGE": 2, "WARNING": 3, "UNVERIFIED": 4,

@@ -27,8 +27,10 @@
                                                    |
         +-----------------------+------------------+------------------+---------------------+
         |                       |                  |                  |                     |
-  compare (0.3.0 diff)   semantic engine     health engine     parser coverage     topology evidence
-  + compat policy        identity verify     offline checks    analyzer            (0.4.0 contract)
+  compare (0.3.0 diff)   semantic engine     health engine     parser coverage     topology (0.3.2)
+  + compat policy        identity verify     offline checks    analyzer            build, roles, layout,
+                                                                                   cross-device validation,
+                                                                                   exporters
                          rules per feature
                          counter deltas
         +-----------------------+------------------+------------------+
@@ -53,12 +55,18 @@
 | `netfish.semantic` | status model, rules per feature, counter delta engine, assurance policy (YAML) |
 | `netfish.health` | health checks on a snapshot, offline |
 | `netfish.reports` | one report model rendered as HTML/Excel/JSON/JUnit |
-| `netfish.topology.evidence` | reads CDP/LLDP/EtherChannel/interface/identity models from a snapshot for the 0.4.0 builder |
+| `netfish.topology.evidence` | reads CDP/LLDP/EtherChannel/interface/identity models from a snapshot |
+| `netfish.topology.build` / `models` / `roles` | (0.3.2) topology builder (`build_topology`), models (`NetworkTopology`, `DeviceNode`, `TopologyLink`, `LinkEnd`), link certainty, role detection with overrides |
+| `netfish.topology.validation` / `graph` | (0.3.2) cross-device validation, redundancy, possible single points of failure (articulation points, bridges) |
+| `netfish.topology.layout` | (0.3.2) 8 layouts, saved positions |
+| `netfish.topology.exporters` | (0.3.2) HTML viewer, VSDX (+ structural check), Draw.io, JSON, GraphML, SVG, Excel, PNG; redaction; standard library only |
+| `netfish.topology.synthetic` | (0.3.2) synthetic scenarios for tests and benchmarks (never presented as real data) |
+| `netfish.cli_topology` | (0.3.2) `netfish topology discover/validate/show` and `netfish diagram` |
 | `netfish.parsing.registry` | (0.3.2) parser registry and metadata across all backends; theoretical coverage |
 | `netfish.parsing.schemas` | (0.3.2) schema catalog (`parsing/data/schemas.yaml`), normalization of any backend result to netfish objects, compatibility, field policies |
 | `netfish.parsing.user` | (0.3.2) user-defined parsers from registered directories (regex / TextFSM / trusted Python) |
 | `netfish.genie_derived` | (0.3.2) parsers adapted from genieparser (Apache-2.0) that parse a RAW string without pyATS/Genie |
-| `netfish.normalize` | (0.3.2) normalizers (interfaces, MAC, IP, VLAN, states, numbers, speed, memory, temperature, durations) |
+| `netfish.normalize` | (0.3.2) normalizers (interfaces, MAC, IP, VLAN, VRF, admin/oper states, duplex, MTU, numbers, speed, memory, temperature, power, optical dBm, durations, timestamps) |
 | `netfish.assurance.commands` | (0.3.2) PRE/POST comparison per device, command, object and field; RAW and configuration fallbacks |
 | `netfish.rawnorm` / `netfish.config_tree` | (0.3.2) conservative RAW normalization; hierarchical running-config parsing and comparison |
 
@@ -74,5 +82,6 @@
   authentication errors; `--retry-failed` skips devices that failed authentication
   unless `--retry-auth` is given, to avoid account lockouts.
 * **Additive schema**: manifest schema 2 with new keys; 0.3.0 snapshots keep working.
-* **No new required dependencies**: Rich, NTC templates and Genie stay optional; no
-  topology/graph libraries in 0.3.1.
+* **No new required dependencies**: Rich, NTC templates and Genie stay optional; the
+  topology engine and diagram exporters (0.3.2) use only the standard library (graph
+  algorithms, layouts, ZIP/XML for VSDX and Draw.io).

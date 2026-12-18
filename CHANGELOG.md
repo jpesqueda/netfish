@@ -3,13 +3,57 @@
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
-## [0.3.2] - 2026-12-17
+## [0.3.2] - 2026-12-18
 
-**Netfish v0.3.2 — Hybrid Parser Engine & Custom Snapshot Assurance.** Backwards
+**Netfish v0.3.2 — Hybrid Parser Engine, Network Topology & Enterprise Assurance.** Backwards
 compatible with 0.3.1 snapshots (schema 2, additive keys); behavior changes are listed in
 [docs/migration-0.3.2.md](docs/migration-0.3.2.md).
 
 ### Added
+- Network topology (`netfish.topology`): `netfish topology discover|validate|show` and
+  `netfish diagram`, from snapshots (one or several), a topology JSON or a live
+  read-only collection (new `topology` profile). Links from CDP/LLDP, interfaces,
+  port-channels, STP, OSPF/BGP/EIGRP and HSRP/VRRP, each with a discovery certainty
+  (`CONFIRMED`, `INFERRED`, `UNVERIFIED`, `CONFLICT`) kept apart from its operational
+  state and validation; never from MAC/ARP alone; no merge by hostname or IP only.
+  Role detection (core, distribution, access, spine, leaf, border-leaf, routers,
+  firewalls, …) with `--roles` overrides; recursive discovery only inside `--scope`
+  CIDRs, bounded by `--max-depth` / `--max-devices`.
+  See [docs/topology-discovery.md](docs/topology-discovery.md).
+- Diagram exporters written with the standard library: interactive HTML (offline,
+  CSP-locked, search, filters, groups, layouts, details, tables, dark mode), Microsoft
+  Visio `.vsdx` (pages, Shape Data, glued connectors, groups, structural check),
+  Draw.io (pages, layers, metadata, containers), JSON, GraphML, SVG, Excel (`[excel]`),
+  PNG (with `cairosvg`); `--redact` for shareable copies; 8 layouts; saved positions.
+  See [docs/network-diagrams.md](docs/network-diagrams.md),
+  [docs/visio-export.md](docs/visio-export.md), [docs/drawio-export.md](docs/drawio-export.md).
+- Cross-device assurance: both ends of every link (state, speed, duplex, MTU, errors,
+  trunk mode, native/allowed VLANs, VLAN presence, port-channel/LACP/members, subnet,
+  VRF, OSPF/BGP/EIGRP reciprocity, HSRP/VRRP), redundancy (physical, device,
+  port-channel, groups) and possible single points of failure; `--only AREA`, rules
+  file, conservative defaults. See [docs/cross-device-assurance.md](docs/cross-device-assurance.md)
+  and [docs/redundancy-validation.md](docs/redundancy-validation.md).
+- Interactive mode: main menu `[10] Network Diagrams & Topology` and
+  `[11] Cross-Device Assurance`; Parser Tools reorganized (List, Find, Test, Analyze
+  Command Coverage, Re-parse Snapshot, Register Custom Parser, Parser Compatibility
+  Matrix, More Parser Tools).
+- `netfish parser matrix`: backends per command and platform, with evidence level and
+  compatibility status; registry entries expose `normalization_version`,
+  `evidence_level`, `compatibility_status`.
+- Per-command timeouts are applied at execution time (`timeout:` in profiles and YAML
+  command files: `- {command: show logging, timeout: 300}`); an explicit value wins over
+  the registry recommendation; recorded per command in the evidence and the manifest;
+  `post --reuse-pre` restores them. Command files' checksums recorded;
+  `--use-current-files` to re-read changed files.
+- `netfish reparse` can limit to devices / commands.
+- PRE/POST HTML: quick filter (changed only, failed only, missing evidence only, parser
+  failures only) and PRE/POST RAW side by side per command.
+- Normalizers: VRF, admin status, duplex, MTU, power (W), optical power (dBm),
+  timestamps (ISO 8601).
+- Semantic status `EXPECTED` (blue) in the command comparison roll-up.
+- Synthetic topology scenarios (`netfish.topology.synthetic`) and the mock lab
+  `examples/lab/testbed_topology.yaml` (synthetic outputs, not real captures).
+- Benchmarks (`benchmarks/bench.py`, measured results in [docs/benchmarks.md](docs/benchmarks.md)).
 - Custom Commands Mode: `netfish pre -hf hosts.txt -cf commands.txt -u admin` collects
   only the listed read-only commands (no profile, change ID or YAML needed);
   `netfish post --pre DIR` reuses the PRE hosts and commands without storing or reading
@@ -61,6 +105,13 @@ compatible with 0.3.1 snapshots (schema 2, additive keys); behavior changes are 
 - `netfish parser test` uses the hybrid selector.
 
 ### Known limitations
+- Topology, diagrams and cross-device assurance were tested only with synthetic
+  scenarios and the mock lab. The VSDX file passes the structural check and renders in
+  LibreOffice Draw, but was **not opened in Microsoft Visio**; the Draw.io file was not
+  opened in draw.io. Both visual checks are pending
+  ([docs/real-device-testing.md](docs/real-device-testing.md)).
+- vPC/MLAG peer-link consistency, VXLAN/EVPN and STP root placement are not validated.
+- `drift` stays planned for 0.4.0.
 - All parser and workflow tests use synthetic outputs (the offline lab and inline
   samples), not captures from real devices; no real device was used for 0.3.2.
 - `show ip protocols` has no parser (RAW comparison only); `show spanning-tree detail`

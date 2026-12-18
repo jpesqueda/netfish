@@ -27,7 +27,8 @@ from typing import Any
 from .exceptions import TestbedError
 from .status import ExitCode
 
-ACTIONS = ("list", "find", "audit", "test", "coverage", "reparse", "register", "unregister",
+ACTIONS = ("matrix", "list", "find", "audit", "test", "coverage", "reparse", "register",
+           "unregister",
            "dirs", "schemas")
 
 
@@ -49,16 +50,11 @@ def add_actions(nsub: Any, list_parser: Any = None) -> None:
     fd.add_argument("--parser-dir", type=Path, action="append", default=[])
     rp = nsub.add_parser("reparse", help="Parse a snapshot again with the current parsers "
                                          "(offline; the original is never modified)")
-    rp.add_argument("--snapshot", "-s", required=True, type=Path)
-    rp.add_argument("--output", "-o", type=Path,
-                    help="New snapshot directory (default: <snapshot>_reparsed_<UTC time>)")
-    rp.add_argument("--overwrite", action="store_true")
-    rp.add_argument("--no-verify", action="store_true")
-    rp.add_argument("--parser-order", metavar="LIST",
-                    help="Parser candidates in order, comma-separated")
-    rp.add_argument("--parser-dir", type=Path, action="append", default=[])
+    add_reparse_args(rp)
     rg = nsub.add_parser("register", help="Register a directory of user-defined parsers")
-    rg.add_argument("directory", type=Path)
+    rg.add_argument("directory", type=Path, nargs="?")
+    rg.add_argument("--path", dest="directory_opt", type=Path,
+                    help="Directory to register (same as the positional argument)")
     rg.add_argument("--trust-python", action="store_true",
                     help="Also load Python parser plugins from it (runs their code: only "
                          "for directories you control)")
@@ -90,6 +86,18 @@ def add_actions(nsub: Any, list_parser: Any = None) -> None:
     cv.add_argument("--json", type=Path, help="Write the coverage as JSON")
     cv.add_argument("--no-verify", action="store_true",
                     help="Skip the SHA-256 integrity check (not recommended)")
+    mx = nsub.add_parser("matrix", help="Parser compatibility matrix: commands x platforms "
+                                        "(backends, evidence level)",
+                         description="For each command of a profile or command file and each "
+                                     "platform: the parser backends in selection order and "
+                                     "the evidence behind the first one. Nothing is executed.")
+    mx.add_argument("--os", default="iosxe,ios,nxos,eos",
+                    help="Comma-separated platforms (default: iosxe,ios,nxos,eos)")
+    mx.add_argument("--profile", default="enterprise",
+                    help="Profile whose commands are listed (default: enterprise)")
+    mx.add_argument("-cf", "--command-file", type=Path, help="Use this command file instead")
+    mx.add_argument("--json", type=Path, help="Write the matrix as JSON")
+    mx.add_argument("--parser-dir", type=Path, action="append", default=[])
     t = nsub.add_parser("test", help="Parse a saved command output and show the result",
                         description="Run the parser for --os/-c on a text file. Exit 0 when "
                                     "it produced data, 1 when the output is a device error, "
@@ -105,6 +113,26 @@ def add_actions(nsub: Any, list_parser: Any = None) -> None:
                    help="Use the Genie parser even when a native one exists")
     t.add_argument("--json", type=Path, help="Write the parsed data as JSON")
     t.add_argument("-q", "--quiet", action="store_true", help="Do not print the parsed data")
+
+
+def add_reparse_args(rp: argparse.ArgumentParser) -> None:
+    """Options of ``netfish reparse`` and ``netfish parser reparse`` (0.3.2)."""
+    rp.add_argument("--snapshot", "-s", required=True, type=Path)
+    rp.add_argument("--output", "-o", type=Path,
+                    help="New snapshot directory (default: <snapshot>_reparsed_<UTC time>)")
+    rp.add_argument("--overwrite", action="store_true",
+                    help="Replace --output if it exists (never the original snapshot)")
+    rp.add_argument("--no-verify", action="store_true")
+    rp.add_argument("--parser-order", metavar="LIST",
+                    help="Parser candidates in order, comma-separated")
+    rp.add_argument("--parser-dir", type=Path, action="append", default=[])
+    rp.add_argument("--device", dest="reparse_devices", action="append", default=[],
+                    metavar="NAME", help="Only this device (repeatable; default: all)")
+    rp.add_argument("--command", "-c", dest="reparse_commands", action="append", default=[],
+                    metavar="CMD", help="Only this command (repeatable; default: all)")
+    rp.add_argument("--backend", dest="reparse_backends", action="append", default=[],
+                    choices=("user", "native", "genie_native", "plugin", "ntc", "genie"),
+                    help="Only these parser backends (repeatable; default: all)")
 
 
 @dataclass
@@ -427,7 +455,11 @@ def _reparse_cmd(args: argparse.Namespace) -> int:
             sel = ParserSelector([x.strip() for x in args.parser_order.split(",") if x.strip()])
         except ValueError as exc:
             raise TestbedError(f"--parser-order: {exc}") from exc
-    new = reparse(args.snapshot, verify=not args.no_verify, selector=sel)
+    _user_dirs(args)
+    new = reparse(args.snapshot, verify=not args.no_verify, selector=sel,
+                  devices=getattr(args, "reparse_devices", None) or None,
+                  only_commands=getattr(args, "reparse_commands", None) or None,
+                  candidates=getattr(args, "reparse_backends", None) or None)
     target = args.output or timestamped(args.snapshot.with_name(args.snapshot.name
                                                                 + "_reparsed"))
     if Path(target).resolve() == args.snapshot.resolve():
@@ -453,6 +485,9 @@ def _reparse_cmd(args: argparse.Namespace) -> int:
 def _register_cmd(args: argparse.Namespace) -> int:
     from .parsing.user import UserParserError, load_directory, register_dir
 
+    args.directory = args.directory or getattr(args, "directory_opt", None)
+    if args.directory is None:
+        raise TestbedError("give the parser directory (netfish parser register DIR or --path)")
     try:
         cfg = register_dir(args.directory, trusted_python=args.trust_python)
     except UserParserError as exc:
@@ -496,8 +531,54 @@ def _schemas_cmd(args: argparse.Namespace) -> int:
     return int(ExitCode.OK)
 
 
+def _matrix_cmd(args: argparse.Namespace) -> int:
+    from .cli import _table
+    from .cli_activity import read_command_file
+    from .parsing.registry import get_parser_registry
+
+    platforms = [p.strip().lower() for p in args.os.split(",") if p.strip()]
+    if args.command_file:
+        commands = read_command_file(args.command_file)
+    else:
+        from .profiles import load_profile
+
+        commands = load_profile(args.profile).all_commands()
+    commands = list(dict.fromkeys(c.strip() for c in commands if c.strip()))
+    reg = get_parser_registry()
+    rows: list[dict[str, Any]] = []
+    for cmd in commands:
+        row: dict[str, Any] = {"command": cmd, "platforms": {}}
+        for plat in platforms:
+            cov = reg.coverage(plat, [cmd])[0]
+            found = reg.find(plat, cmd) if cov.get("backends") else []
+            row["platforms"][plat] = {
+                "classification": cov["classification"],
+                "backends": list(dict.fromkeys(cov.get("backends") or [])),
+                "evidence": found[0].evidence_level if found else None,
+                "status": found[0].compatibility_status if found else None}
+        rows.append(row)
+
+    def cell(d: dict[str, Any]) -> str:
+        if not d["backends"]:
+            return {"RAW_ONLY": "raw", "REJECTED": "rejected",
+                    "UNSUPPORTED_ON_PLATFORM": "n/a"}.get(d["classification"], "raw")
+        return "+".join(d["backends"]) + (f" [{d['status']}]" if d["status"] else "")
+
+    _table(("Command", *platforms), [(r["command"], *(cell(r["platforms"][p]) for p in
+                                                      platforms)) for r in rows])
+    print("\n    [verified] = netfish RAW fixtures pass in the test suite; [derived] = adapted "
+          "from genieparser (upstream tests); [declared] = parser exists, no netfish fixture. "
+          "No entry claims real-device testing.")
+    if args.json:
+        args.json.write_text(json.dumps({"platforms": platforms, "commands": rows}, indent=2),
+                             encoding="utf-8")
+    return int(ExitCode.OK)
+
+
 def dispatch(args: argparse.Namespace) -> int:
     _user_dirs(args)
+    if args.action == "matrix":
+        return _matrix_cmd(args)
     if args.action == "audit":
         return _audit_cmd(args)
     if args.action == "coverage":

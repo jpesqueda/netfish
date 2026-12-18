@@ -264,11 +264,116 @@ def duration_seconds(value: Any) -> Any:
     return value
 
 
+# --------------------------------------------------------------------------- #
+# VRF, admin status, duplex, MTU, power, optics, timestamps (0.3.2)
+# --------------------------------------------------------------------------- #
+_GLOBAL_VRF = {"default", "global", "(default)", "<not set>", "-"}
+
+
+def vrf_name(value: Any) -> Any:
+    """``"default"``, ``"Global"``, ``""`` (no VRF column) -> ``"default"``;
+    other VRF names are kept as given (they are case sensitive)."""
+    if not isinstance(value, str):
+        return value
+    t = value.strip()
+    return "default" if t == "" or t.lower() in _GLOBAL_VRF else t
+
+
+_ADMIN = {"up": "up", "enabled": "up", "enable": "up", "no shutdown": "up",
+          "down": "down", "administratively down": "down", "admin down": "down",
+          "admin-down": "down", "disabled": "down", "disable": "down", "shutdown": "down"}
+
+
+def admin_status(value: Any) -> Any:
+    """Administrative status -> ``up`` / ``down``; anything else unchanged."""
+    if not isinstance(value, str):
+        return value
+    return _ADMIN.get(" ".join(value.strip().lower().split()), value)
+
+
+_DUPLEX = {"full": "full", "a-full": "full", "full-duplex": "full", "fdx": "full",
+           "half": "half", "a-half": "half", "half-duplex": "half", "hdx": "half",
+           "auto": "auto", "a-auto": "auto"}
+
+
+def duplex(value: Any) -> Any:
+    """``"a-full"``, ``"Full-duplex"`` -> ``full``; ``auto`` kept; unknown unchanged."""
+    if not isinstance(value, str):
+        return value
+    return _DUPLEX.get(value.strip().lower(), value)
+
+
+def mtu(value: Any) -> Any:
+    """``"1500"``, ``"MTU 9216 bytes"``, ``1500`` -> int bytes; unknown unchanged."""
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        m = re.fullmatch(r"(?:mtu\s*)?(\d+)(?:\s*bytes?)?", value.strip(), re.IGNORECASE)
+        if m:
+            return int(m.group(1))
+    return value
+
+
+def power_watts(value: Any) -> Any:
+    """``"15.4W"``, ``"15.4 watts"``, ``"350 mW"`` -> watts (float); unknown unchanged."""
+    if isinstance(value, bool) or value is None or isinstance(value, (int, float)):
+        return value
+    if not isinstance(value, str):
+        return value
+    m = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*(mw|w|watts?)?", value.strip(), re.IGNORECASE)
+    if not m:
+        return value
+    n = float(m.group(1))
+    return n / 1000 if (m.group(2) or "").lower() == "mw" else n
+
+
+def optical_dbm(value: Any) -> Any:
+    """``"-2.3 dBm"``, ``"-2.3"`` -> float dBm. ``N/A``, ``"--"`` and unknown text are
+    returned unchanged: a missing optical reading is never turned into 0 dBm."""
+    if isinstance(value, bool) or value is None or isinstance(value, (int, float)):
+        return value
+    if not isinstance(value, str):
+        return value
+    m = re.fullmatch(r"([-+]?\d+(?:\.\d+)?)\s*(?:dbm)?", value.strip(), re.IGNORECASE)
+    return float(m.group(1)) if m else value
+
+
+_TS_FORMATS = ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%d %H:%M:%S%z", "%Y-%m-%dT%H:%M:%S",
+               "%Y-%m-%d %H:%M:%S", "%b %d %Y %H:%M:%S", "%a %b %d %Y %H:%M:%S",
+               "%H:%M:%S.%f %Z %a %b %d %Y", "%H:%M:%S %Z %a %b %d %Y")
+
+
+def timestamp_iso(value: Any) -> Any:
+    """Absolute timestamps (``"2026-01-02 03:04:05"``, IOS ``show clock``
+    ``"*10:11:12.345 UTC Mon Jan 5 2026"``) -> ISO 8601 text. The time zone is
+    kept only when the text states a numeric offset or UTC; relative times
+    (``"00:01:02"``, ``"3w2d"``) and unknown text are unchanged."""
+    from datetime import datetime, timezone
+
+    if not isinstance(value, str):
+        return value
+    t = value.strip().lstrip("*.").strip()
+    utc = bool(re.search(r"\b(UTC|GMT)\b", t))
+    for fmt in _TS_FORMATS:
+        try:
+            dt = datetime.strptime(t.replace("Z", "+0000") if t.endswith("Z") else t, fmt)
+        except ValueError:
+            continue
+        if dt.tzinfo is None and utc:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.isoformat()
+    return value
+
+
 NORMALIZERS: dict[str, Callable[[Any], Any]] = {
     "interface": interface_name, "mac": mac_address, "ip": ip_address, "vlan": vlan_id,
     "bool": boolean, "state": oper_state, "lower": lower, "text": text, "number": number,
     "speed_mbps": speed_mbps, "memory_bytes": memory_bytes, "temperature_c": temperature_c,
-    "duration_s": duration_seconds, "raw": lambda v: v,
+    "duration_s": duration_seconds, "vrf": vrf_name, "admin": admin_status,
+    "duplex": duplex, "mtu": mtu, "power_w": power_watts, "dbm": optical_dbm,
+    "timestamp": timestamp_iso, "raw": lambda v: v,
 }
 
 
@@ -280,7 +385,8 @@ def normalizer(name: str) -> Callable[[Any], Any]:
                          ) from exc
 
 
-__all__ = ["INTERFACE_NAMES", "NORMALIZATION_VERSION", "NORMALIZERS", "boolean",
-           "duration_seconds", "interface_name", "ip_address", "lower", "mac_address",
-           "memory_bytes", "normalizer", "number", "oper_state", "speed_mbps", "temperature_c",
-           "text", "vlan_id"]
+__all__ = ["INTERFACE_NAMES", "NORMALIZATION_VERSION", "NORMALIZERS", "admin_status",
+           "boolean", "duplex", "duration_seconds", "interface_name", "ip_address", "lower",
+           "mac_address", "memory_bytes", "mtu", "normalizer", "number", "oper_state",
+           "optical_dbm", "power_watts", "speed_mbps", "temperature_c", "text",
+           "timestamp_iso", "vlan_id", "vrf_name"]

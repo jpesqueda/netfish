@@ -499,7 +499,8 @@ def _value_in(value: Any, choices: Iterable[Any]) -> bool:
 def _rollup(cc: CommandComparison) -> SemanticStatus:
     statuses = [o.status for o in cc.objects if not o.expected]
     if not statuses:
-        return S.PASS
+        changed = [o for o in cc.objects if o.expected and o.status is not S.PASS]
+        return S.EXPECTED if changed else S.PASS
     return worst(statuses, default=S.PASS)
 
 

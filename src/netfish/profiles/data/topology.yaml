@@ -1,0 +1,33 @@
+# Netfish activity profile: topology (0.3.2). Read-only commands only.
+#
+# Evidence for the topology engine and the cross-device assurance
+# (netfish diagram / netfish topology discover). Neighbors (CDP/LLDP), interfaces,
+# EtherChannel/LACP, trunks/VLANs, STP, routing adjacencies and FHRP. Everything
+# except the platform identity is optional: a device that does not support a
+# command still gets a node, and the missing evidence is reported as UNVERIFIED.
+# ARP and MAC tables are not collected: links are never created from them.
+name: topology
+description: Network topology and cross-device assurance (neighbors, interfaces, port-channels,
+  trunks, STP, routing adjacencies, HSRP/VRRP)
+backup: false
+features:
+- platform
+optional_features:
+- inventory
+- stack
+- interface
+- interface_detail
+- interface_status
+- interface_counters
+- switchport
+- trunk
+- vlan
+- cdp
+- lldp
+- etherchannel
+- stp
+- ospf
+- bgp
+- eigrp
+- hsrp
+- vrrp

@@ -160,17 +160,17 @@ def _build() -> argparse.ArgumentParser:
     cli_health.add_parsers(sub)
     sp = sub.add_parser("support", help="Support level of each platform, with evidence")
     sp.add_argument("--json", action="store_true", help="Print JSON")
-    for planned in ("topology", "drift"):
-        sub.add_parser(planned, help="(planned for 0.4.0; not available yet)")
+    from . import cli_topology
+
+    cli_topology.add_parsers(sub)
+    sub.add_parser("drift", help="(planned for 0.4.0; not available yet)")
     sub.add_parser("interactive", help="Menu-driven interactive mode (also: netfish with no "
                                        "arguments on a terminal)")
 
     rp = sub.add_parser("reparse", help="Re-run the parsers on a saved snapshot (offline)")
-    rp.add_argument("--snapshot", "-s", required=True, type=Path, help="Snapshot directory")
-    rp.add_argument("--output", "-o", type=Path,
-                    help="New snapshot directory (default: <snapshot>_reparsed_<timestamp>)")
-    rp.add_argument("--overwrite", action="store_true", help="Replace --output if it exists")
-    rp.add_argument("--no-verify", action="store_true", help="Skip the integrity check")
+    from .cli_parsers import add_reparse_args
+
+    add_reparse_args(rp)
 
     r = sub.add_parser("run", help="Ejecuta scripts de prueba y genera reportes")
     r.add_argument("scripts", nargs="+", type=Path)
@@ -187,7 +187,7 @@ def _build() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     raw = sys.argv[1:] if argv is None else argv
-    if raw and raw[0] in ("topology", "drift"):  # planned commands: any arguments
+    if raw and raw[0] == "drift":  # planned command: any arguments
         from .topology import not_available
 
         print(f"error: {not_available('netfish ' + raw[0])}", file=sys.stderr)
@@ -362,27 +362,15 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
 
         return cli_discovery.dispatch(args)
 
-    if args.cmd == "reparse":
-        from .assurance.storage import timestamped
-        from .snapshot import reparse
+    if args.cmd in ("diagram", "topology"):
+        from . import cli_topology
 
-        new = reparse(args.snapshot, verify=not args.no_verify)
-        target = args.output or timestamped(args.snapshot.with_name(
-            args.snapshot.name + "_reparsed"))
-        if target.resolve() == args.snapshot.resolve():
-            print("error: --output must differ from --snapshot (reparse never modifies the "
-                  "original)", file=sys.stderr)
-            return int(ExitCode.INVALID_INPUT)
-        try:
-            path = new.save(target, overwrite=args.overwrite)
-        except SnapshotExistsError:
-            raise
-        except SnapshotError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return int(ExitCode.INVALID_INPUT)
-        _print_capture(new)
-        print(f"Reparsed snapshot saved to {path}  (status: {new.status.value})")
-        return int(new.exit_code())
+        return cli_topology.dispatch(args)
+
+    if args.cmd == "reparse":
+        from .cli_parsers import _reparse_cmd
+
+        return _reparse_cmd(args)
 
     if args.cmd in ("pre", "post", "compare", "validate", "report", "golden"):
         from . import cli_activity

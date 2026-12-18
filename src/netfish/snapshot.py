@@ -664,6 +664,7 @@ def take_snapshot(
     backup: bool | None = None,
     command_timeout: float | None = None,
     backup_timeout: float | None = None,
+    command_timeouts: Mapping[str, float] | None = None,
     detect_capabilities: bool | None = None,
     progress: Any = None,
     auto_learn: bool = True,
@@ -688,7 +689,12 @@ def take_snapshot(
     ``backup`` saves the running configuration (default: the profile's setting).
     ``command_timeout`` / ``backup_timeout`` (seconds) are passed to backends
     that support a per-command timeout (Netmiko ``read_timeout``, Scrapli
-    ``timeout_ops``).
+    ``timeout_ops``). ``command_timeouts`` maps a custom command to its own
+    timeout. Effective timeout of a command (0.3.2, applied at execution): the
+    per-command timeout of the profile or command file, else the larger of the
+    command registry's recommended timeout and ``command_timeout``, else the
+    backend default. The backup uses ``backup_timeout``, else its per-command
+    timeout, else ``command_timeout``.
 
     ``detect_capabilities`` (default: when the profile has commands with
     ``requires``) runs the read-only capability detection on each device right
@@ -759,6 +765,7 @@ def take_snapshot(
         "profile": (collection_settings or {}).get("profile") or (prof.name if prof else None),
         "features": user_feats, "commands": user_cmds, "backup": do_backup,
         "command_timeout": command_timeout, "backup_timeout": backup_timeout,
+        "command_timeouts": dict(command_timeouts or {}),
         "retries": retries, "command_retries": command_retries, "workers": workers,
         "auto_learn": auto_learn, "change_id": change_id}
     lock = threading.Lock()
@@ -810,7 +817,7 @@ def take_snapshot(
             optional_features=optional_feats & set(dev_feats), commands=user_cmds,
             profile=use_prof, backup_command=backup_cmd,
             decide=lambda item: select_command(item, dev, caps or {}), registry=reg,
-            capabilities_known=bool(caps))
+            capabilities_known=bool(caps), command_timeouts=command_timeouts)
 
     def finish_plan(cplan: Any, ctx: Any, reason: str) -> None:
         for item in cplan.items:
@@ -923,6 +930,8 @@ def take_snapshot(
                     pending = sum(1 for i in cplan.to_run() if i.key not in ctx.records)
                     progress.event("plan", device=dev.name, commands=pending,
                                    models=len(dev_feats))
+                ctx.timeouts = {i.key: float(i.timeout) for i in cplan.items
+                                if i.timeout and i.timeout_source == "explicit"}
                 for f in dev_feats:
                     item = _learn_feature(dev, f, feat_data, errors, raw_data, models, ctx)
                     if progress is not None:
@@ -951,8 +960,8 @@ def take_snapshot(
                     rec.commands[c] = item
                 if backup_cmd:
                     backup_out: dict[str, str] = {}
-                    extra = {timeout_kw: backup_timeout} if timeout_kw and backup_timeout \
-                        else {}
+                    btimeout = backup_timeout or ctx.timeouts.get(ctx.key(backup_cmd))
+                    extra = {timeout_kw: btimeout} if timeout_kw and btimeout else {}
                     rec.backup = _run_command(dev, backup_cmd, backup_out, errors, **extra)
                     if rec.backup.ok:
                         with lock:
@@ -1247,7 +1256,10 @@ def _run_command(dev: Device, command: str, out: dict[str, str],
 
 
 def reparse(snapshot: Snapshot | str | Path, *, verify: bool = True,
-            selector: Any = None, commands: bool = True) -> Snapshot:
+            selector: Any = None, commands: bool = True,
+            devices: Iterable[str] | None = None,
+            only_commands: Iterable[str] | None = None,
+            candidates: Iterable[str] | None = None) -> Snapshot:
     """Rebuild the features of a snapshot from its saved raw outputs, offline.
 
     Returns a **new** snapshot (new ``snapshot_id``, ``source_snapshot`` set to
@@ -1262,6 +1274,10 @@ def reparse(snapshot: Snapshot | str | Path, *, verify: bool = True,
     plans, evidence records and collection settings are carried over so the
     result can be compared like the original. The RAW evidence is copied
     byte for byte; the original snapshot is never written.
+
+    ``devices`` / ``only_commands`` limit which command outputs are parsed again
+    (the others keep their original parse results); ``candidates`` limits the
+    parser backends (for example ``["ntc"]``).
     """
     from .ops import get_feature
 
@@ -1318,7 +1334,8 @@ def reparse(snapshot: Snapshot | str | Path, *, verify: bool = True,
             if not item.ok:
                 out.errors.setdefault(name, {})[cmd] = item.error or item.status.value
         if commands:
-            _reparse_commands(src, out, name, rec, selector, changes)
+            _reparse_commands(src, out, name, rec, selector, changes, devices=devices,
+                              only_commands=only_commands, candidates=candidates)
     out.duration = time.perf_counter() - t0
     from datetime import datetime, timezone
 
@@ -1328,6 +1345,9 @@ def reparse(snapshot: Snapshot | str | Path, *, verify: bool = True,
         "source_netfish_version": src.netfish_version,
         "netfish_version": out.netfish_version,
         "parser_order": list(getattr(selector, "order", ()) or ()) or None,
+        "selection": {"devices": sorted(devices) if devices else "all",
+                      "commands": sorted(only_commands) if only_commands else "all",
+                      "backends": list(candidates) if candidates else "all"},
         "commands": changes,
         "summary": {
             "reparsed": len(changes),
@@ -1340,15 +1360,27 @@ def reparse(snapshot: Snapshot | str | Path, *, verify: bool = True,
 
 
 def _reparse_commands(src: Snapshot, out: Snapshot, name: str, rec: DeviceCapture,
-                      selector: Any, changes: list[dict[str, Any]]) -> None:
+                      selector: Any, changes: list[dict[str, Any]], *,
+                      devices: Iterable[str] | None = None,
+                      only_commands: Iterable[str] | None = None,
+                      candidates: Iterable[str] | None = None) -> None:
     from .parsing import get_selector
 
     sel = selector or get_selector()
+    dev_ok = devices is None or name in set(devices)
+    wanted = {" ".join(c.lower().split()) for c in only_commands} if only_commands else None
     for cmd, item in rec.commands.items():
         if not item.ok or cmd not in src.commands.get(name, {}):
             continue
         before = dict((src.parsing.get(name) or {}).get(cmd) or {})
-        outcome = sel.parse(rec.os, cmd, src.commands[name][cmd])
+        if not dev_ok or (wanted is not None and " ".join(cmd.lower().split()) not in wanted):
+            if before:  # not selected: keep the original result
+                out.parsing.setdefault(name, {})[cmd] = before
+                if cmd in (src.parsed.get(name) or {}):
+                    out.parsed.setdefault(name, {})[cmd] = src.parsed[name][cmd]
+            continue
+        outcome = sel.parse(rec.os, cmd, src.commands[name][cmd],
+                            candidates=list(candidates) if candidates else None)
         after = outcome.to_dict()
         out.parsing.setdefault(name, {})[cmd] = after
         if outcome.status.has_data and outcome.data is not None:

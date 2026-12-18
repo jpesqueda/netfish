@@ -21,9 +21,10 @@ from typing import Literal
 from ..exceptions import SnapshotError, SnapshotExistsError
 from .storage import MANIFEST, check_target, timestamped
 
-Phase = Literal["pre", "post"]
+Phase = Literal["pre", "post", "topology"]
 
-SNAPSHOT_DIRS: dict[str, str] = {"pre": "Pre_Checks", "post": "Post_Checks"}
+SNAPSHOT_DIRS: dict[str, str] = {"pre": "Pre_Checks", "post": "Post_Checks",
+                                 "topology": "Topology_Checks"}
 _SNAPSHOT_NAME = {phase: re.compile(rf"{name}(?:_\d{{8}}-\d{{6}})?")
                   for phase, name in SNAPSHOT_DIRS.items()}
 _CHANGE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")

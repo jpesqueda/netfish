@@ -1,0 +1,24 @@
+# Offline topology lab (0.3.2): the synthetic ACC-SW1 stack and two synthetic
+# Catalyst 9500 distribution switches (outputs written by hand - not real captures).
+# DIST2 deliberately allows fewer VLANs on its Po10 than ACC-SW1 (cross-device finding).
+#   netfish diagram -t examples/lab/testbed_topology.yaml -o lab-topo -F html,vsdx,drawio
+#   netfish topology validate -t examples/lab/testbed_topology.yaml -o lab-topo
+testbed:
+  name: lab-topology
+
+devices:
+  ACC-SW1:
+    os: iosxe
+    type: switch
+    connections:
+      cli: {protocol: mock, ip: 192.0.2.21, settings: {outputs_dir: mocks/ACC-SW1}}
+  DIST1:
+    os: iosxe
+    type: switch
+    connections:
+      cli: {protocol: mock, ip: 10.0.0.1, settings: {outputs_dir: mocks/DIST1}}
+  DIST2:
+    os: iosxe
+    type: switch
+    connections:
+      cli: {protocol: mock, ip: 10.0.0.2, settings: {outputs_dir: mocks/DIST2}}

@@ -34,7 +34,30 @@ py -m pip install "netfish[all]"             # + scrapli, nornir, TTP/TextFSM, g
 Python 3.10 or later. Upgrading: [docs/migration-0.3.md](docs/migration-0.3.md) (from 0.2.x),
 [docs/migration-0.2.md](docs/migration-0.2.md) (from 0.1.x).
 
-## New in 0.3.2: Hybrid Parser Engine & Custom Snapshot Assurance
+## New in 0.3.2: Hybrid Parser Engine, Network Topology & Enterprise Assurance
+
+- **Network topology and diagrams** ([docs/topology-discovery.md](docs/topology-discovery.md),
+  [docs/network-diagrams.md](docs/network-diagrams.md)): from a snapshot, a topology JSON
+  or a live read-only collection, with each link's certainty (confirmed, inferred,
+  unverified, conflict) and detected roles. Export to an **interactive HTML** page
+  (offline), **Microsoft Visio** `.vsdx` ([docs/visio-export.md](docs/visio-export.md)),
+  **Draw.io** ([docs/drawio-export.md](docs/drawio-export.md)), JSON, GraphML, SVG and
+  Excel, with no extra dependency (Excel needs `[excel]`).
+
+  ```powershell
+  netfish diagram --snapshot CHG1\Pre_Checks -F html,vsdx,drawio
+  netfish topology discover -t testbed.yaml -F all
+  ```
+- **Cross-device assurance** ([docs/cross-device-assurance.md](docs/cross-device-assurance.md),
+  [docs/redundancy-validation.md](docs/redundancy-validation.md)): both ends of every
+  link (speed, duplex, MTU, VLANs, trunks, port-channels/LACP, subnets, routing and
+  HSRP/VRRP adjacencies), redundancy and possible single points of failure:
+  `netfish topology validate --snapshot CHG1\Post_Checks [--only l2]`.
+- **Interactive mode**: new menus `[10] Network Diagrams & Topology` and
+  `[11] Cross-Device Assurance`; Parser Tools with the compatibility matrix.
+- **Per-command timeouts** applied during collection (`- {command: show logging, timeout: 300}`).
+- Measured performance: [docs/benchmarks.md](docs/benchmarks.md). Visio/Draw.io visual
+  checks and real-device tests are pending: [docs/real-device-testing.md](docs/real-device-testing.md).
 
 - **Custom Commands Mode** ([docs/custom-commands.md](docs/custom-commands.md)):
   `netfish pre -hf hosts.txt -cf commands.txt -u admin` collects only your read-only
@@ -440,7 +463,8 @@ netfish                                   (interactive mode on a terminal; also:
 netfish pre | post | compare | validate | report | golden | reparse
 netfish discover | inventory list|show|clear-cache | health | support
 netfish learn | diff | exec | parse | run
-netfish profiles | features | parser list|find|test|coverage|reparse|register|schemas
+netfish profiles | features | parser list|find|test|coverage|reparse|register|schemas|matrix
+netfish topology discover|validate|show | diagram
 ```
 
 `netfish <command> --help` describes every option.

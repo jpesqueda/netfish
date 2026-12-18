@@ -35,8 +35,7 @@ def test_support_cli(capsys: pytest.CaptureFixture[str]) -> None:
     assert {d["platform"] for d in data} >= {"iosxe", "nxos", "eos", "f5"}
 
 
-@pytest.mark.parametrize("cmd", [["topology", "--snapshot", "x"], ["drift"],
-                                 ["topology", "compare", "--pre", "a", "--post", "b"]])
+@pytest.mark.parametrize("cmd", [["drift"], ["drift", "--pre", "a", "--post", "b"]])
 def test_planned_commands_say_so(cmd: list[str], capsys: pytest.CaptureFixture[str]) -> None:
     assert main(cmd) == ExitCode.INVALID_INPUT
     assert "planned for netfish 0.4.0" in capsys.readouterr().err
