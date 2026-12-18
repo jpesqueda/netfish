@@ -120,6 +120,37 @@ def write_xlsx(report: Mapping[str, Any], path: Path) -> None:
                  c.get("pre"), c.get("post"), c.get("delta"), c.get("rate"),
                  c.get("threshold"), c.get("condition"), c.get("note"))
                 for c in a.get("counters") or []])
+    cc = report.get("command_comparison") or {}
+    if cc.get("results"):
+        _sheet(wb, "Command comparison", (
+            "Device", "Command", "Status", "Method", "PRE execution", "POST execution",
+            "PRE parser status", "POST parser status", "PRE parser", "POST parser", "Schema",
+            "Validation", "Added", "Removed", "Modified", "Unchanged", "Reasons"),
+            [(r.get("device"), r.get("command"), r.get("status"), r.get("method"),
+              (r.get("execution") or {}).get("pre"), (r.get("execution") or {}).get("post"),
+              ((r.get("parser") or {}).get("pre") or {}).get("status"),
+              ((r.get("parser") or {}).get("post") or {}).get("status"),
+              ((r.get("parser") or {}).get("pre") or {}).get("parser"),
+              ((r.get("parser") or {}).get("post") or {}).get("parser"), r.get("schema"),
+              r.get("validation_status"), (r.get("counts") or {}).get("added", 0),
+              (r.get("counts") or {}).get("removed", 0),
+              (r.get("counts") or {}).get("modified", 0),
+              (r.get("counts") or {}).get("unchanged", 0), "; ".join(r.get("reasons") or []))
+             for r in cc["results"]])
+        _sheet(wb, "Object changes", ("Device", "Command", "Object", "Change", "Status",
+                                      "Field", "PRE", "POST", "Significance", "Note"),
+               [(r.get("device"), r.get("command"), o.get("key"), o.get("change"),
+                 o.get("status"), f.get("field"), _flat(f.get("before")),
+                 _flat(f.get("after")), f.get("significance"), f.get("note") or o.get("note"))
+                for r in cc["results"] for o in r.get("objects") or []
+                for f in (o.get("fields") or [{}])])
+        _sheet(wb, "RAW differences", ("Device", "Command", "Line"),
+               [(r.get("device"), r.get("command"), ln) for r in cc["results"]
+                for ln in r.get("raw_diff") or []])
+    pcs = (report.get("parser_coverage") or {}).get("summary")
+    if pcs:
+        _sheet(wb, "Coverage summary", ("Metric", "Value"),
+               [(k.replace("_", " ").capitalize(), v) for k, v in pcs.items()])
     health = report.get("health") or {}
     if health.get("devices"):
         _sheet(wb, "Health", ("Result", "Device", "Check", "Category", "Severity", "Detail"),

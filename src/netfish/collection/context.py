@@ -63,6 +63,8 @@ class RawRecord:
     #: every spelling that was served from this record (deduplicated requests)
     served: list[str] = field(default_factory=list)
     sensitive: bool = False
+    #: effective timeout applied to the command, seconds (0.3.2; None = backend default)
+    timeout: float | None = None
     #: where the output is stored in the snapshot (raw, commands, backup) or None
     stored_as: str | None = None
     output: str | None = field(default=None, repr=False)
@@ -77,6 +79,8 @@ class RawRecord:
             "checksum": self.checksum, "size": self.size, "attempts": self.attempts,
             "served": list(self.served), "sensitive": self.sensitive,
             "stored_as": self.stored_as}
+        if self.timeout is not None:
+            out["timeout"] = self.timeout
         if self.error:
             out["error"] = self.error
         return out
@@ -99,6 +103,8 @@ class CollectionContext:
         self.command_retries = max(int(command_retries), 0)
         self.selector = selector
         self.records: dict[str, RawRecord] = {}
+        #: command key -> per-command timeout from the collection plan (0.3.2)
+        self.timeouts: dict[str, float] = {}
         self.parsed: dict[str, Any] = {}  # key -> ParseOutcome
         self.hits = 0
         self._lock = threading.RLock()
@@ -107,11 +113,26 @@ class CollectionContext:
     def key(self, command: str) -> str:
         return self.registry.key(self.platform, command)
 
+    def timeout_for(self, command: str, default: float | None) -> float | None:
+        """Effective timeout (0.3.2): plan per-command timeout (profile or command
+        file) > max(registry recommended timeout, ``default``) > ``default``."""
+        explicit = self.timeouts.get(self.key(command))
+        if explicit:
+            return explicit
+        spec = self.registry.lookup(self.platform, command)
+        if spec is not None and spec.timeout:
+            return max(float(spec.timeout), float(default or 0))
+        return default
+
     def record(self, command: str) -> RawRecord | None:
         return self.records.get(self.key(command))
 
-    def execute(self, run: Callable[..., str], command: str, **kwargs: Any) -> str:
-        """Run ``command`` once per cycle through ``run(command, **kwargs)``."""
+    def execute(self, run: Callable[..., str], command: str, *,
+                applied_timeout: float | None = None, **kwargs: Any) -> str:
+        """Run ``command`` once per cycle through ``run(command, **kwargs)``.
+
+        ``applied_timeout`` is only recorded in the evidence (the backend timeout
+        itself travels in ``kwargs``)."""
         key = self.key(command)
         with self._lock:
             rec = self.records.get(key)
@@ -126,6 +147,7 @@ class CollectionContext:
                     raise rec.exception
                 return rec.output or ""
             rec = self._run(run, key, command, **kwargs)
+            rec.timeout = applied_timeout
             self.records[key] = rec
         if self.progress is not None:
             self.progress.event("command", device=self.device, command=rec.executed,

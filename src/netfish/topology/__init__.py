@@ -1,19 +1,25 @@
-"""Contracts for topology discovery, cross-device validation and drift (planned: 0.4.0).
+"""Network topology, diagrams and cross-device assurance (0.3.2).
 
-**Not implemented in 0.3.x.** Since 0.3.1, :mod:`netfish.topology.evidence` reads the
-adjacency models (CDP, LLDP, EtherChannel, interfaces, identity, ...) from a saved
-snapshot, so the builder will not have to query devices again. These data models and
-protocols fix the interfaces that the 0.4.0 topology builder, cross-device rules and
-drift detection will implement, so other modules can be written against them. Nothing
-here collects or infers links yet, and ``netfish topology`` / ``netfish drift`` only
-say that they are planned.
+Implemented in 0.3.2 (read-only, from saved evidence or a live read-only collection):
 
-Design rules the implementation must keep:
+* :mod:`.models` - :class:`NetworkTopology`, :class:`DeviceNode`, :class:`TopologyLink`
+  (versioned JSON document, schema ``netfish.topology`` v1);
+* :mod:`.build` - topology from snapshots: CDP/LLDP correlation (CONFIRMED /
+  INFERRED / UNVERIFIED / CONFLICT), port-channels, OSPF/BGP/EIGRP/HSRP/VRRP
+  adjacencies; links are never created from MAC/ARP tables alone and devices are
+  never merged only by hostname or only by IP address;
+* :mod:`.roles` - role detection with user overrides; :mod:`.layout` - deterministic
+  layouts; :mod:`.graph` - articulation points / bridges / components;
+* :mod:`.validation` - cross-device assurance, redundancy and possible single points
+  of failure;
+* :mod:`.exporters` - HTML (offline, interactive), VSDX, Draw.io, JSON, GraphML,
+  SVG, Excel (PNG with the optional ``cairosvg``);
+* :mod:`.synthetic` - synthetic scenarios for tests and benchmarks.
 
-* a link is ``confirmed`` only when both ends report each other (for example CDP/LLDP
-  on both devices); evidence from one side only is ``inferred`` and says why;
-* no connection is invented from partial evidence;
-* every link and node keeps the sources it came from (cdp, lldp, lacp, arp, mac, ...).
+Still planned for 0.4.0: drift detection (``netfish drift``). The 0.3.1 contract
+classes below (``Endpoint``, ``Node``, ``Link``, ``Topology``, the ``TopologyBuilder``
+and ``CrossDeviceRule`` protocols, ``DriftKind`` ...) are kept unchanged for
+compatibility; new code should use :mod:`.models`.
 """
 
 from __future__ import annotations
@@ -137,6 +143,22 @@ def not_available(feature: str) -> str:
             "this version (see docs/roadmap.md)")
 
 
+def __getattr__(name: str) -> Any:  # lazy: keep "import netfish.topology" light
+    if name in ("NetworkTopology", "DeviceNode", "TopologyLink", "LinkEnd", "LinkStatus"):
+        from . import models
+
+        return getattr(models, name)
+    if name == "build_topology":
+        from .build import build_topology
+
+        return build_topology
+    if name == "validate":
+        from .validation import validate
+
+        return validate
+    raise AttributeError(name)
+
+
 __all__ = ["PLANNED_VERSION", "CrossDeviceResult", "CrossDeviceRule", "DriftFinding",
            "DriftKind", "Endpoint", "Link", "LinkKind", "LinkState", "Node", "Topology",
-           "TopologyBuilder", "not_available"]
+           "TopologyBuilder", "not_available"]  # 0.3.1 contracts; 0.3.2 API: see the docstring

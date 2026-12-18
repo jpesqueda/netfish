@@ -27,11 +27,58 @@ py -m pip install "netfish[netmiko,keyring]" # SSH via Netmiko, Windows Credenti
 py -m pip install "netfish[ssh]"             # native backend (states, reload, HA) over SSH
 py -m pip install "netfish[excel]"           # Excel reports
 py -m pip install "netfish[interactive]"     # colours and tables in the interactive mode (Rich)
+py -m pip install "netfish[ntc]"             # NTC Templates as an extra parser candidate
 py -m pip install "netfish[all]"             # + scrapli, nornir, TTP/TextFSM, genie, excel
 ```
 
 Python 3.10 or later. Upgrading: [docs/migration-0.3.md](docs/migration-0.3.md) (from 0.2.x),
 [docs/migration-0.2.md](docs/migration-0.2.md) (from 0.1.x).
+
+## New in 0.3.2: Hybrid Parser Engine, Network Topology & Enterprise Assurance
+
+- **Network topology and diagrams** ([docs/topology-discovery.md](docs/topology-discovery.md),
+  [docs/network-diagrams.md](docs/network-diagrams.md)): from a snapshot, a topology JSON
+  or a live read-only collection, with each link's certainty (confirmed, inferred,
+  unverified, conflict) and detected roles. Export to an **interactive HTML** page
+  (offline), **Microsoft Visio** `.vsdx` ([docs/visio-export.md](docs/visio-export.md)),
+  **Draw.io** ([docs/drawio-export.md](docs/drawio-export.md)), JSON, GraphML, SVG and
+  Excel, with no extra dependency (Excel needs `[excel]`).
+
+  ```powershell
+  netfish diagram --snapshot CHG1\Pre_Checks -F html,vsdx,drawio
+  netfish topology discover -t testbed.yaml -F all
+  ```
+- **Cross-device assurance** ([docs/cross-device-assurance.md](docs/cross-device-assurance.md),
+  [docs/redundancy-validation.md](docs/redundancy-validation.md)): both ends of every
+  link (speed, duplex, MTU, VLANs, trunks, port-channels/LACP, subnets, routing and
+  HSRP/VRRP adjacencies), redundancy and possible single points of failure:
+  `netfish topology validate --snapshot CHG1\Post_Checks [--only l2]`.
+- **Interactive mode**: new menus `[10] Network Diagrams & Topology` and
+  `[11] Cross-Device Assurance`; Parser Tools with the compatibility matrix.
+- **Per-command timeouts** applied during collection (`- {command: show logging, timeout: 300}`).
+- Measured performance: [docs/benchmarks.md](docs/benchmarks.md). Visio/Draw.io visual
+  checks and real-device tests are pending: [docs/real-device-testing.md](docs/real-device-testing.md).
+
+- **Custom Commands Mode** ([docs/custom-commands.md](docs/custom-commands.md)):
+  `netfish pre -hf hosts.txt -cf commands.txt -u admin` collects only your read-only
+  commands, no profile or YAML needed; `netfish post --pre ./Pre_Checks -u admin` reuses
+  the hosts and commands (passwords are never stored).
+- **Hybrid parser engine** ([docs/parser-registry.md](docs/parser-registry.md)): user
+  parsers, native, **Genie-derived native parsers** (adapted from genieparser under
+  Apache-2.0, no pyATS/Genie install, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)),
+  plugins, NTC Templates, optional Genie, then RAW. Commands are never re-executed to
+  try another parser.
+- **Structured comparison** ([docs/snapshot-comparison.md](docs/snapshot-comparison.md)):
+  per device, command, object and field, matched by stable keys, with dynamic-field
+  policies (uptime, counters, error counters), RAW fallback (`UNVERIFIED`, never a fake
+  PASS) and section-aware `show running-config` comparison with secrets masked.
+- **Parser tools**: `netfish parser list|find|test|coverage|reparse|register`, user
+  parsers in regex/TextFSM/trusted Python ([docs/parser-development.md](docs/parser-development.md)).
+- **Reports**: per-command collapsible PRE/POST RAW, parsed data and differences with
+  filters; coverage summary with its formula.
+- What is parsed for the enterprise command list: [docs/supported-commands.md](docs/supported-commands.md);
+  OS support: [docs/platform-matrix.md](docs/platform-matrix.md); upgrade notes:
+  [docs/migration-0.3.2.md](docs/migration-0.3.2.md). Tested with synthetic outputs only.
 
 ## New in 0.3.1: Intelligent Collection & Enterprise Network Assurance
 
@@ -416,7 +463,8 @@ netfish                                   (interactive mode on a terminal; also:
 netfish pre | post | compare | validate | report | golden | reparse
 netfish discover | inventory list|show|clear-cache | health | support
 netfish learn | diff | exec | parse | run
-netfish profiles | features | parsers list|audit|test
+netfish profiles | features | parser list|find|test|coverage|reparse|register|schemas|matrix
+netfish topology discover|validate|show | diagram
 ```
 
 `netfish <command> --help` describes every option.
@@ -438,6 +486,9 @@ failure in the report.
    or `TemplateParser` (TTP or TextFSM), and declare `os`, `commands` and optionally
    `schema`.
 2. Add `tests/fixtures/<os>/<command>/<case>/input.txt` and `expected.json`.
+
+Without changing netfish, register your own regex/TextFSM parsers with
+`netfish parser register DIR` ([docs/parser-development.md](docs/parser-development.md)).
 
 ## Releasing
 

@@ -31,6 +31,9 @@ equipo con prompt, enable, modo config, diálogos y reload, usando
 
 Failure simulation (0.2.0) in ``settings``: ``fail_connect``, ``fail_auth``,
 ``fail_timeout`` (connection stage) and ``timeout_commands: [cmd, ...]``.
+0.3.2: ``command_durations: {cmd: seconds}`` simulates how long a command takes
+(no real wait): it times out when the effective timeout passed by netfish is
+shorter. The timeout received per command is kept in ``timeouts``.
 A command with no recorded output raises :class:`~netfish.exceptions.CommandError`.
 
 Se puede cambiar el estado entre llamadas con ``backend.load_dir(...)`` o
@@ -64,11 +67,15 @@ def command_to_filename(command: str) -> str:
 
 @register_backend("mock")
 class MockBackend(Backend):
+    timeout_kwarg = "timeout"
+
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.outputs: dict[str, str] = {}
         self.config_log: list[str] = []
         self.history: list[str] = []
+        #: command -> timeout passed by netfish (None: backend default)
+        self.timeouts: dict[str, float | None] = {}
         self._connected = False
         self.session: Any = None
         self.sim: Any = None  # SimulatedDevice cuando simulate está activo
@@ -164,6 +171,12 @@ class MockBackend(Backend):
         if not self.connected:
             raise NotConnectedError("mock: no conectado")
         self.history.append(command)
+        timeout = kwargs.pop("timeout", None)
+        self.timeouts[command] = timeout
+        took = (self.settings.get("command_durations") or {}).get(command)
+        if took is not None and timeout is not None and float(took) > float(timeout):
+            raise CommandTimeoutError(command, message=f"mock: {command!r} takes {took}s, "
+                                      f"timeout {timeout}s")
         if command in (self.settings.get("timeout_commands") or ()):
             raise CommandTimeoutError(command, message=f"mock: simulated timeout for {command!r}")
         if self.session is not None:

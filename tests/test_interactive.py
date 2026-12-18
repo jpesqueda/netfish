@@ -79,9 +79,9 @@ def test_pre_post_compare_flow_with_mock_lab(tmp_path: Path,
     out_dir = tmp_path / "act"
     answers = [
         # PRE: testbed source, defaults, change id, output, execute
-        "1", "3", str(tb), "", "", "", "", "CHG1", str(out_dir), "1",
-        # POST: reuse PRE settings, compare, no rules/expected, no reports, execute
-        "2", "", "", "", "", "n", "",
+        "1", "3", str(tb), "1", "", "", "CHG1", str(out_dir), "1",
+        # POST: [1] reuse PRE settings, compare, no rules/expected, no reports, execute
+        "2", "1", "", "", "", "n", "",
         # Compare: search dir, PRE #1, POST #1 (PRE is not offered again), defaults
         "3", str(out_dir), "1", "1", "", "", "n", "n", "",
         "q",
@@ -171,7 +171,7 @@ def test_parser_tools_and_testbeds(tmp_path: Path) -> None:
     hosts.write_text("hostname,ip,platform\nR1,192.0.2.1,iosxe\nR2,192.0.2.2,\n", "utf-8")
     tbfile = tmp_path / "hosts.yaml"
     answers = [
-        "8", "1", "", "5", "iosxe", "show processes cpu", str(raw), "", "b",
+        "8", "1", "", "", "3", "iosxe", "show processes cpu", str(raw), "", "b",
         "9", "3", str(hosts), "admin", "", "", "", "4", str(tbfile), "", "b",
         "q",
     ]
@@ -265,8 +265,8 @@ def test_menus_build_the_cli_commands(tmp_path: Path, recorder: list[list[str]])
         # reports: all formats, sanitized
         "7", "5", S, P, "CHG1", "Title", str(tmp_path / "rep"), "", "sanitized", "", "b",
         # parser: features, audit, parse, reparse
-        "8", "2", "", "3", "iosxe", str(cf), "", "4", "nxos", "show version", str(cf), "",
-        "6", P, str(tmp_path / "re"), "", "b",
+        "8", "8", "2", "", "3", "iosxe", str(cf), "", "4", "nxos", "show version", str(cf), "",
+        "6", P, str(tmp_path / "re"), "", "b", "b",
         # testbeds: discovery, view inventory, connectivity, cache x3, export, capabilities
         "9", "1", "2", str(cf), "admin", "n", "", "", "y", str(disc), "",
         "2", str(disc / "Inventory.csv"), "",
@@ -318,7 +318,7 @@ def test_post_reuses_pre_settings_stored_in_manifest(tmp_path: Path,
                  "-o", str(tmp_path), "--no-progress"])
     assert code == 0
     # a new interactive session: nothing in memory, only the PRE manifest
-    ui, _, script = make_ui(["2", "y", "n", "y"])
+    ui, _, script = make_ui(["2", "1", "y", "n", "y"])
     run(ui)
     assert any("Reuse PRE settings stored in the snapshot" in p for p in script.prompts)
     assert (tmp_path / "Post_Checks" / "manifest.json").is_file()
@@ -333,9 +333,9 @@ def test_pre_plan_preview_runs_dry_run(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr("netfish.cli.main", fake_main)
     tb = str(LAB / "testbed_enterprise.yaml")
-    # source testbed, platform auto, profile, no command file, backup, change, output,
-    # then [3] preview, pause, quit from the plan menu
-    ui, _, _ = make_ui(["1", "3", tb, "auto", "enterprise", "", "n", "", ".", "3", ""])
+    # source testbed, [3] profile-based mode, profile, no command file, platform auto,
+    # backup, change, output, then [3] preview, pause, quit from the plan menu
+    ui, _, _ = make_ui(["1", "3", tb, "3", "enterprise", "", "auto", "n", "", ".", "3", ""])
     run(ui)
     assert seen and "--dry-run" in seen[0] and "--profile" in seen[0]
 
@@ -351,7 +351,7 @@ def test_parser_menu_coverage_and_detect(tmp_path: Path,
     monkeypatch.setattr("netfish.cli.main", fake_main)
     cf = tmp_path / "commands.txt"
     cf.write_text("show version\nshow interfaces\n", encoding="utf-8")
-    ui, _, _ = make_ui(["8", "7", str(tmp_path), "", "8", "iosxe", str(cf), ""])
+    ui, _, _ = make_ui(["8", "8", "7", str(tmp_path), "", "8", "iosxe", str(cf), ""])
     run(ui)
     assert ["parsers", "coverage", "--snapshot", str(tmp_path)] in seen
     assert ["features", "detect", "--os", "iosxe", "-cf", str(cf)] in seen

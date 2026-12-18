@@ -1,6 +1,6 @@
 # Roadmap
 
-What is planned and **not** available in 0.3.1. Interfaces for some of it exist so that
+What is planned and **not** available yet (updated for 0.3.2). Interfaces for some of it exist so that
 code can be written against them; they are marked as contracts.
 
 ## Done in 0.3.1
@@ -40,20 +40,24 @@ and Excel reports. See CHANGELOG.
 - Diagram export (HTML, draw.io, Visio) as optional extras, so the core keeps no graph
   dependency.
 
-## 0.4.0: topology, cross-device validation, drift
+## Done in 0.3.2 (moved forward from 0.4.0)
 
-Contracts in `netfish.topology` (data models `Node`, `Link`, `Topology`, protocols
-`TopologyBuilder`, `CrossDeviceRule`, models `DriftFinding`). `netfish topology` and
-`netfish drift` exist only to say that they are planned.
+Topology discovery, diagrams (HTML, VSDX, Draw.io, JSON, GraphML, SVG, Excel) and
+cross-device assurance (links, L2, L3, EtherChannel/LACP, redundancy, possible single
+points of failure): see docs/topology-discovery.md, docs/network-diagrams.md and
+docs/cross-device-assurance.md. Pending for these: tests on real devices, opening the
+VSDX in Microsoft Visio and the Draw.io file in draw.io (docs/real-device-testing.md).
+
+## 0.4.0: topology compare, deeper cross-device checks, drift
+
+`netfish drift` still only says that it is planned. Still to do:
 
 - Topology from CDP, LLDP, port-channel/LACP membership, routing neighbors, ARP and MAC
   tables. Confirmed links (both ends agree) are kept apart from inferred links, and no
   link is invented from partial evidence.
-- `netfish topology --snapshot`, `topology compare`, `topology export -F html,json,graphml`
-  and an interactive topology page.
-- Cross-device validation: MTU/speed/duplex, VLAN/trunk/port-channel/LACP/STP
-  consistency, BGP/OSPF reciprocity, VRFs, HSRP/VRRP/vPC/MLAG peers, VXLAN/EVPN, following
-  the intended design rather than assuming identical settings.
+- `topology compare` (PRE vs POST topology: links and devices gained or lost).
+- Cross-device validation beyond 0.3.2: vPC/MLAG peer-link consistency, VXLAN/EVPN,
+  STP root placement.
 - Drift against golden snapshots: devices, links, neighbors, configuration, routing,
   VLANs, hardware replacement and software versions.
 

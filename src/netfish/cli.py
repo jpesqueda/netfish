@@ -13,7 +13,11 @@
     netfish compare --pre CHG12345/Pre_Checks --post CHG12345/Post_Checks
     netfish pre    -hf hosts.csv -u admin --change CHG12345 --profile upgrade -b
     netfish reparse --snapshot CHG12345/Pre_Checks
-    netfish profiles list | features list | parsers list
+    netfish profiles list | features list | parser list
+    netfish parser find --os iosxe --command "show device-tracking database"
+    netfish parser test --os iosxe --command "show lacp neighbor" --raw output.txt
+    netfish parser coverage --os iosxe -cf commands.txt
+    netfish parser reparse --snapshot ./snapshots/Pre_Checks
     netfish --version
 
 Exit codes of learn/diff (see docs/exit-codes.md):
@@ -132,9 +136,10 @@ def _build() -> argparse.ArgumentParser:
 
     for noun, what in (("profiles", "activity profiles"), ("features", "learnable features"),
                        ("parsers", "parsers per platform")):
-        np = sub.add_parser(noun, help=f"List {what}")
+        np = sub.add_parser(noun, help=f"List {what}",
+                            aliases=["parser"] if noun == "parsers" else [])
         nsub = np.add_subparsers(dest="action", required=True)
-        nsub.add_parser("list", help=f"List {what}")
+        lp = nsub.add_parser("list", help=f"List {what}")
         if noun == "features":
             det = nsub.add_parser("detect", help="Learn models that a command file can build "
                                                  "(auto learn detection, offline)")
@@ -148,24 +153,24 @@ def _build() -> argparse.ArgumentParser:
         if noun == "parsers":
             from . import cli_parsers
 
-            cli_parsers.add_actions(nsub)
+            cli_parsers.add_actions(nsub, lp)
 
     from . import cli_health
 
     cli_health.add_parsers(sub)
     sp = sub.add_parser("support", help="Support level of each platform, with evidence")
     sp.add_argument("--json", action="store_true", help="Print JSON")
-    for planned in ("topology", "drift"):
-        sub.add_parser(planned, help="(planned for 0.4.0; not available yet)")
+    from . import cli_topology
+
+    cli_topology.add_parsers(sub)
+    sub.add_parser("drift", help="(planned for 0.4.0; not available yet)")
     sub.add_parser("interactive", help="Menu-driven interactive mode (also: netfish with no "
                                        "arguments on a terminal)")
 
     rp = sub.add_parser("reparse", help="Re-run the parsers on a saved snapshot (offline)")
-    rp.add_argument("--snapshot", "-s", required=True, type=Path, help="Snapshot directory")
-    rp.add_argument("--output", "-o", type=Path,
-                    help="New snapshot directory (default: <snapshot>_reparsed_<timestamp>)")
-    rp.add_argument("--overwrite", action="store_true", help="Replace --output if it exists")
-    rp.add_argument("--no-verify", action="store_true", help="Skip the integrity check")
+    from .cli_parsers import add_reparse_args
+
+    add_reparse_args(rp)
 
     r = sub.add_parser("run", help="Ejecuta scripts de prueba y genera reportes")
     r.add_argument("scripts", nargs="+", type=Path)
@@ -182,7 +187,7 @@ def _build() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     raw = sys.argv[1:] if argv is None else argv
-    if raw and raw[0] in ("topology", "drift"):  # planned commands: any arguments
+    if raw and raw[0] == "drift":  # planned command: any arguments
         from .topology import not_available
 
         print(f"error: {not_available('netfish ' + raw[0])}", file=sys.stderr)
@@ -312,8 +317,16 @@ def _select(tbobj: Any, names: list[str]) -> list[Any]:
     return [tbobj[n] for n in names] if names else list(tbobj)
 
 
+def cli_parsers_actions() -> tuple[str, ...]:
+    from .cli_parsers import ACTIONS
+
+    return ACTIONS
+
+
 def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
-    if args.cmd == "parsers" and args.action in ("audit", "test", "coverage"):
+    if args.cmd == "parser":
+        args.cmd = "parsers"
+    if args.cmd == "parsers" and args.action in cli_parsers_actions():
         from . import cli_parsers
 
         return cli_parsers.dispatch(args)
@@ -349,27 +362,15 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
 
         return cli_discovery.dispatch(args)
 
-    if args.cmd == "reparse":
-        from .assurance.storage import timestamped
-        from .snapshot import reparse
+    if args.cmd in ("diagram", "topology"):
+        from . import cli_topology
 
-        new = reparse(args.snapshot, verify=not args.no_verify)
-        target = args.output or timestamped(args.snapshot.with_name(
-            args.snapshot.name + "_reparsed"))
-        if target.resolve() == args.snapshot.resolve():
-            print("error: --output must differ from --snapshot (reparse never modifies the "
-                  "original)", file=sys.stderr)
-            return int(ExitCode.INVALID_INPUT)
-        try:
-            path = new.save(target, overwrite=args.overwrite)
-        except SnapshotExistsError:
-            raise
-        except SnapshotError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return int(ExitCode.INVALID_INPUT)
-        _print_capture(new)
-        print(f"Reparsed snapshot saved to {path}  (status: {new.status.value})")
-        return int(new.exit_code())
+        return cli_topology.dispatch(args)
+
+    if args.cmd == "reparse":
+        from .cli_parsers import _reparse_cmd
+
+        return _reparse_cmd(args)
 
     if args.cmd in ("pre", "post", "compare", "validate", "report", "golden"):
         from . import cli_activity

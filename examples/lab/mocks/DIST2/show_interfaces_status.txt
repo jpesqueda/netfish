@@ -1,0 +1,6 @@
+
+Port         Name               Status       Vlan       Duplex  Speed Type 
+Gi0/0        OOB-MGMT           connected    routed     a-full  a-1000 10/100/1000BaseTX
+Te1/0/10     DOWNLINK-ACC-SW1   connected    trunk        full     10G SFP-10GBase-LR
+Te1/0/48     PEER-DIST1         connected    trunk        full     10G SFP-10GBase-SR
+Po10         DOWNLINK-ACC-SW1   connected    trunk        full     10G N/A

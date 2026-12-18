@@ -81,6 +81,8 @@ class ParseStatus(str, Enum):
     RAW_ONLY = "RAW_ONLY"
     #: the output legitimately has no entries (e.g. no neighbors) and the parser agrees
     VALID_EMPTY = "VALID_EMPTY"
+    #: 0.3.2: the device rejected the command (``% Invalid input``...): not a parser problem
+    UNSUPPORTED = "UNSUPPORTED"
 
     @property
     def has_data(self) -> bool:

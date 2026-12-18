@@ -21,11 +21,12 @@ Without a terminal (pipelines, CI, redirected input), `netfish` with no argument
 ## Main menu
 
 ```text
- [1] PRE Activity Snapshot        [6] Golden Snapshots
- [2] POST Activity Snapshot       [7] Generate Reports
- [3] Compare Snapshots            [8] Parser Tools
- [4] Validate Network State       [9] Manage Testbeds
- [5] Network Health Check         [Q] Quit
+ [1] PRE Activity Snapshot        [7]  Generate Reports
+ [2] POST Activity Snapshot       [8]  Parser Tools
+ [3] Compare Snapshots            [9]  Manage Testbeds
+ [4] Validate Network State       [10] Network Diagrams & Topology
+ [5] Network Health Check         [11] Cross-Device Assurance
+ [6] Golden Snapshots             [Q]  Quit
 ```
 
 * Every operation returns to its menu; the program only ends with `Q` (or end of input).
@@ -45,7 +46,9 @@ Without a terminal (pipelines, CI, redirected input), `netfish` with no argument
 | Health | live; existing snapshot; compare two snapshots (score per device before/after) | `netfish health` |
 | Golden | create, list, compare, export, import, delete (confirmation before deleting or overwriting) | `netfish golden ...` |
 | Reports | HTML, Excel, JSON, JUnit or all; PRE/POST, change, title, destination, validation file, redacted or sanitized | `netfish report` |
-| Parser tools | list parsers, list features, coverage audit, parse a RAW file, test a parser, reparse a snapshot, **snapshot parser coverage**, **detect learn models from a command file** | `netfish parsers ...`, `netfish parse`, `netfish reparse`, `netfish parsers coverage`, `netfish features detect` |
+| Parser tools | [1] List Parsers, [2] Find Parser, [3] Test Parser, [4] Analyze Command Coverage, [5] Re-parse Snapshot, [6] Register Custom Parser, [7] Parser Compatibility Matrix, [8] More Parser Tools (list features, coverage audit, parse a RAW file, snapshot parser coverage, detect learn models, ...) | `netfish parser ...`, `netfish parse`, `netfish reparse`, `netfish features detect` |
+| Network Diagrams & Topology | [1] Discover Network Topology, [2] Generate Physical Diagram, [3] Generate Logical Diagram, [4] Generate Diagram from Snapshot, [5] Open Saved Topology, [6] Export to Microsoft Visio, [7] Export to Draw.io, [8] Generate Interactive HTML, [9] Export All Formats | `netfish topology discover`, `netfish diagram` |
+| Cross-Device Assurance | [1] Validate All Links, [2] Validate Layer 2 Consistency, [3] Validate Layer 3 Adjacencies, [4] Validate EtherChannel / LACP, [5] Validate Network Redundancy, [6] Detect Single Points of Failure, [7] Generate Assurance Report | `netfish topology validate [--only AREA]` |
 | Manage testbeds | discovery; view `Inventory.csv`; generate a testbed YAML from an inventory file **without connecting** (platforms left empty become `auto`); validate a testbed (no connection); test connectivity (discovery without capabilities, cache or RAW); discovery cache list/show/clear; export the discovery files; view a device's cached capabilities | `netfish discover`, `netfish inventory ...` |
 
 ## Session memory and passwords

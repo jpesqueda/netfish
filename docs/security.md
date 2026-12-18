@@ -52,3 +52,30 @@ HTML reports are self-contained (no CDN, no remote loads), every device value is
 escaped, and the Content-Security-Policy only allows the report's own inline script by
 its SHA-256 hash. Excel cells that a spreadsheet would read as a formula are written as
 text. No telemetry is collected or sent.
+
+## Topology, diagrams and cross-device assurance (0.3.2)
+
+- Discovery, topology and assurance only run read-only collection (the same command
+  guard as snapshots) and never change device configuration.
+- Recursive discovery never connects to every neighbor automatically: only neighbors
+  whose management address is inside an explicit `--scope` CIDR, bounded by
+  `--max-depth` and `--max-devices`; phones, access points, servers and endpoints are
+  never contacted.
+- No credential, token or key is written to `topology.json`, diagrams, logs or reports;
+  `source` records the snapshot path and profile only.
+- Device text in diagrams is cleaned (control characters removed, length capped) and
+  escaped: the HTML viewer embeds data as escaped JSON, renders it with `textContent`
+  only and is locked by a hash-based Content-Security-Policy; Draw.io labels use
+  `html=0`; VSDX and GraphML text is XML-escaped. The VSDX has no macros or external
+  references.
+- `--redact` produces shareable diagrams: IP addresses → `ip-N`, serials → `serial-N`,
+  interface descriptions and management IPs removed, everywhere in the document
+  (including link data and assurance findings).
+- No proprietary vendor stencils are shipped.
+
+## Plugins and custom parsers
+
+Python parsers and plugins are never loaded from snapshots, reports or the current
+directory. User parser directories must be registered explicitly
+(`netfish parser register DIR`), and Python code in them only runs when the directory
+was registered with `--trust-python`.

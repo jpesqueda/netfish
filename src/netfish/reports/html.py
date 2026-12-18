@@ -19,6 +19,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from html import escape
 from typing import Any
 
+from .model import _side_by_side
+
 _STATUS_CLASS = {
     "PASS": "ok", "SUCCESS": "ok", "SKIP": "muted", "COLLECTED": "muted",
     "NOT_APPLICABLE": "muted", "NOT_ASSESSED": "muted", "EXPECTED": "exp",
@@ -26,6 +28,9 @@ _STATUS_CLASS = {
     "UNVERIFIED": "muted", "VERIFIED": "ok", "PARTIALLY_VERIFIED": "warn", "MISMATCH": "bad",
     "INFO": "muted", "CRITICAL": "bad",
     "UNKNOWN": "warn", "FAIL": "bad", "ERROR": "bad",
+    "PARSED": "ok", "VALID_EMPTY": "ok", "PARTIALLY_PARSED": "warn", "NO_PARSER": "muted",
+    "PARSE_ERROR": "bad", "RAW_ONLY": "muted", "NOT_EVALUATED": "muted", "TIMEOUT": "bad",
+    "COMMAND_ERROR": "bad", "AUTH_ERROR": "bad", "CONNECTION_ERROR": "bad",
 }
 _PROBLEM = ("FAIL", "ERROR", "PARTIAL", "UNSUPPORTED", "UNKNOWN")
 
@@ -117,6 +122,23 @@ x.hidden=!vis&&!!(dv||sc||rs||sv||ch);if(vis&&(dv||sc||rs||sv||ch))x.open=true;}
 ['af-device','af-section','af-result','af-severity','af-changed'].forEach(function(id){
 var e=d.getElementById(id);if(e){e.addEventListener('input',afl);
 e.addEventListener('change',afl);}});
+function ccf(){var dv=val('cc-device'),cm=val('cc-command').toLowerCase(),be=val('cc-backend'),
+ps=val('cc-pstatus'),cs=val('cc-cstatus'),qk=val('cc-quick'),ch=d.getElementById('cc-changed');
+ch=ch&&ch.checked;
+q('details.cmd').forEach(function(x){var ok=(!dv||x.getAttribute('data-device')===dv)&&
+(!cm||x.getAttribute('data-command').indexOf(cm)>=0)&&(!be||(' '+x.getAttribute(
+'data-backends')+' ').indexOf(' '+be+' ')>=0)&&(!ps||(' '+x.getAttribute('data-pstatus')+' ')
+.indexOf(' '+ps+' ')>=0)&&(!cs||x.getAttribute('data-cstatus')===cs)&&(!ch||x.getAttribute(
+'data-changed')==='1')&&(!qk||(' '+x.getAttribute('data-quick')+' ').indexOf(' '+qk+' ')>=0);
+x.hidden=!ok;});q('details.ccdev').forEach(function(x){
+var vis=q('details.cmd',x).some(function(c){return !c.hidden;});x.hidden=!vis;});}
+['cc-device','cc-command','cc-backend','cc-pstatus','cc-cstatus','cc-changed','cc-quick'].forEach(
+function(id){var e=d.getElementById(id);if(e){e.addEventListener('input',ccf);
+e.addEventListener('change',ccf);}});
+function ccall(o){q('details.ccdev, details.ccdev details').forEach(function(x){x.open=o;});}
+var ce=d.getElementById('cc-expand'),cc=d.getElementById('cc-collapse');
+if(ce)ce.addEventListener('click',function(){ccall(true);});
+if(cc)cc.addEventListener('click',function(){ccall(false);});
 q('.js-only').forEach(function(e){e.hidden=false;});})();"""
 
 SCRIPT_HASH = "sha256-" + base64.b64encode(hashlib.sha256(_JS.encode("utf-8")).digest()).decode()
@@ -526,6 +548,191 @@ def _assurance(report: Mapping[str, Any]) -> list[str]:
 # --------------------------------------------------------------------------- #
 # Page
 # --------------------------------------------------------------------------- #
+def _command_section(report: Mapping[str, Any]) -> list[str]:
+    """0.3.2: results per device and command with collapsible evidence."""
+    cc = report.get("command_comparison") or {}
+    results = cc.get("results") or []
+    if not results:
+        return []
+    out = [f"<h2>Command comparison {badge(cc.get('status'))}</h2>",
+           '<div class="meta">Structured comparison first (objects matched by their '
+           "operational key), RAW comparison as fallback. RAW-only results are never "
+           "semantically validated (UNVERIFIED validation). Device output is HTML-escaped "
+           "and secrets are masked.</div>"]
+    counts = cc.get("counts") or {}
+    out.append(_cards("Commands", [("Total", len(results)), *sorted(counts.items())]))
+    out.append(_cards("Method", sorted((cc.get("methods") or {}).items())))
+
+    def opts(values: Iterable[str]) -> str:
+        return "".join(f'<option value="{_e(v)}">{_e(v)}</option>' for v in sorted(set(values)))
+
+    devices = [r.get("device") or "" for r in results]
+    backends = [b for r in results for b in r.get("backends") or []]
+    pstat = [str(((r.get("parser") or {}).get(sd) or {}).get("status") or "NONE")
+             for r in results for sd in ("pre", "post")]
+    cstat = [r.get("status") or "" for r in results]
+    out.append(
+        '<div class="toolbar js-only" hidden>'
+        f'<select id="cc-device"><option value="">all devices</option>{opts(devices)}</select>'
+        '<input id="cc-command" placeholder="filter command">'
+        f'<select id="cc-backend"><option value="">any backend</option>{opts(backends)}'
+        "</select>"
+        f'<select id="cc-pstatus"><option value="">any parser status</option>{opts(pstat)}'
+        "</select>"
+        f'<select id="cc-cstatus"><option value="">any comparison status</option>'
+        f"{opts(cstat)}</select>"
+        '<label><input type="checkbox" id="cc-changed"> changed objects only</label>'
+        '<select id="cc-quick" aria-label="Quick filter"><option value="">no quick filter'
+        '</option><option value="changed">changed only</option><option value="failed">'
+        'failed only</option><option value="missing">missing evidence only</option>'
+        '<option value="parser">parser failures only</option></select>'
+        '<button type="button" id="cc-expand">expand all</button>'
+        '<button type="button" id="cc-collapse">collapse all</button></div>')
+    by_dev: dict[str, list[Mapping[str, Any]]] = {}
+    for r in results:
+        by_dev.setdefault(str(r.get("device")), []).append(r)
+    for dev, rs in by_dev.items():
+        statuses = [str(r.get("status")) for r in rs]
+        worst_s = max(statuses, key=lambda x: _CC_RANK.get(x, 0))
+        body = []
+        for r in rs:
+            ex = r.get("execution") or {}
+            par = r.get("parser") or {}
+            pre_p, post_p = par.get("pre") or {}, par.get("post") or {}
+            c = r.get("counts") or {}
+            sub = (f"{r.get('method')} · +{c.get('added', 0)} -{c.get('removed', 0)} "
+                   f"~{c.get('modified', 0)} ={c.get('unchanged', 0)}"
+                   if r.get("method") == "STRUCTURED" else str(r.get("method")))
+            changed = "1" if any((o.get("status") not in ("PASS",)) for o in
+                                 r.get("objects") or []) or r.get("raw_diff") else "0"
+            parts = [_node(str(ex.get("post") or "-"), "Command execution", _table(
+                ["Side", "Execution status"], [("PRE", ex.get("pre")), ("POST", ex.get("post"))],
+                status_cols=(1,)))]
+            parts.append(_node(str(post_p.get("status") or "NO_PARSER"), "Parser information",
+                               _table(["Side", "Status", "Parser", "Version", "Schema"], [
+                                   ("PRE", pre_p.get("status"), pre_p.get("parser"),
+                                    pre_p.get("parser_version"), pre_p.get("schema")),
+                                   ("POST", post_p.get("status"), post_p.get("parser"),
+                                    post_p.get("parser_version"), post_p.get("schema"))],
+                                   status_cols=(1,), mono_cols=(2, 4))))
+            rows = []
+            for o in r.get("objects") or []:
+                flds = o.get("fields") or [{}]
+                for f in flds:
+                    rows.append((o.get("status"), o.get("change"), o.get("key"),
+                                 f.get("field", ""), _jsonish(f.get("before")),
+                                 _jsonish(f.get("after")), f.get("significance", ""),
+                                 f.get("note") or o.get("note") or ""))
+            diff_html = _table(["Status", "Change", "Object", "Field", "PRE", "POST",
+                                "Significance", "Note"], rows, status_cols=(0,),
+                               mono_cols=(2, 4, 5)) if r.get("method") == "STRUCTURED" else ""
+            if r.get("raw_diff"):
+                diff_html += _unified("\n".join(r["raw_diff"]))
+            parts.append(_node(str(r.get("status")), "Structured differences"
+                               if r.get("method") == "STRUCTURED" else "Differences",
+                               diff_html or '<div class="meta">no differences</div>'))
+            parts.append(_node(str(r.get("validation_status")), "Validation results", _table(
+                ["Validation", "Reasons", "Warnings"], [(r.get("validation_status"),
+                                                         "; ".join(r.get("reasons") or []),
+                                                         "; ".join(r.get("warnings") or []))],
+                status_cols=(0,))))
+            for label, key in (("PRE RAW", "pre_raw"), ("POST RAW", "post_raw"),
+                               ("PRE Parsed", "pre_parsed"), ("POST Parsed", "post_parsed")):
+                text = r.get(key)
+                note = r.get(f"{key}_note")
+                inner = f"<pre>{_e(text)}</pre>" if text is not None else \
+                    f'<div class="meta">{_e(note or "not available")}</div>'
+                parts.append(f"<details><summary>{_e(label)}</summary>{inner}</details>")
+            if r.get("pre_raw") is not None or r.get("post_raw") is not None:
+                parts.append("<details><summary>PRE / POST RAW side by side</summary>"
+                             + _sbs(_side_by_side(str(r.get("pre_raw") or ""),
+                                                  str(r.get("post_raw") or "")))
+                             + "</details>")
+            quick = _quick_tags(r, changed == "1")
+            pst = " ".join(sorted({str(pre_p.get("status") or "NONE"),
+                                   str(post_p.get("status") or "NONE")}))
+            body.append(
+                f'<details class="cmd" data-device="{_e(dev)}" '
+                f'data-command="{_e(str(r.get("command")).lower())}" '
+                f'data-backends="{_e(" ".join(r.get("backends") or []))}" '
+                f'data-pstatus="{_e(pst)}" data-cstatus="{_e(r.get("status"))}" '
+                f'data-changed="{changed}" data-quick="{_e(quick)}">'
+                f'<summary>{_e(r.get("command"))} '
+                f'{badge(r.get("status"))}<span class=sub>{_e(sub)}</span></summary>'
+                + "".join(parts) + "</details>")
+        out.append(f'<details class="dev ccdev" open><summary><b>{_e(dev)}</b> '
+                   f"{badge(worst_s)}<span class=sub>{len(rs)} command(s)</span></summary>"
+                   + "".join(body) + "</details>")
+    return out
+
+
+_PARSER_FAILURES = frozenset({"PARSE_ERROR", "PARTIALLY_PARSED", "NO_PARSER"})
+_EXEC_OK = frozenset({"SUCCESS", "COLLECTED", "OK", "PASS", "REUSED"})
+
+
+def _quick_tags(r: Mapping[str, Any], changed: bool) -> str:
+    """Space-separated tags for the quick filter: changed, failed, missing, parser."""
+    tags = ["changed"] if changed else []
+    if r.get("status") == "FAIL" or r.get("validation_status") == "FAIL":
+        tags.append("failed")
+    ex = r.get("execution") or {}
+    if any(str(ex.get(sd) or "MISSING").upper() not in _EXEC_OK for sd in ("pre", "post")) \
+            or r.get("pre_raw") is None or r.get("post_raw") is None:
+        tags.append("missing")
+    par = r.get("parser") or {}
+    if any(str((par.get(sd) or {}).get("status") or "") in _PARSER_FAILURES
+           for sd in ("pre", "post")):
+        tags.append("parser")
+    return " ".join(tags)
+
+
+_CC_RANK = {"NOT_APPLICABLE": 0, "PASS": 1, "CHANGE": 2, "WARNING": 3, "UNVERIFIED": 4,
+            "FAIL": 5}
+
+
+def _jsonish(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    import json
+
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _parser_coverage_section(report: Mapping[str, Any]) -> list[str]:
+    pc = report.get("parser_coverage") or {}
+    sm = pc.get("summary")
+    if not sm:
+        return []
+    out = ["<h2>Parser coverage</h2>",
+           f'<div class="meta">{_e(sm.get("formula"))}</div>',
+           _cards("Collections", [("Requested", sm.get("total_requested")),
+                                  ("Collected", sm.get("successful_collections")),
+                                  ("Failed", sm.get("failed_collections")),
+                                  ("Unsupported", sm.get("unsupported"))]),
+           _cards("Parsing", [("Parsed", sm.get("parsed")), ("Valid empty", sm.get("valid_empty")),
+                              ("Partial", sm.get("partially_parsed")),
+                              ("RAW only", sm.get("raw_only")), ("No parser", sm.get("no_parser")),
+                              ("Parse errors", sm.get("parse_errors")),
+                              ("Coverage %", sm.get("parser_coverage"))])]
+    if pc.get("by_command"):
+        out.append(_table(["Command", "Parsed", "Valid empty", "Partial", "No parser",
+                           "Parse error", "RAW only", "Unsupported", "Coverage %"],
+                          ((c, v.get("PARSED", 0), v.get("VALID_EMPTY", 0),
+                            v.get("PARTIALLY_PARSED", 0), v.get("NO_PARSER", 0),
+                            v.get("PARSE_ERROR", 0), v.get("RAW_ONLY", 0),
+                            v.get("unsupported", 0) + v.get("UNSUPPORTED", 0),
+                            "-" if v.get("coverage") is None else v.get("coverage"))
+                           for c, v in pc["by_command"].items())))
+    if pc.get("by_backend"):
+        out.append(_table(["Backend", "Parsed outputs"], sorted(pc["by_backend"].items())))
+    if pc.get("by_model"):
+        out.append(_table(["Hardware model", "Coverage %"],
+                          ((m, v.get("coverage")) for m, v in pc["by_model"].items())))
+    return out
+
+
 def _snap_line(label: str, info: Mapping[str, Any] | None) -> str:
     if not info:
         return f"<tr><th>{_e(label)}</th><td colspan=\"3\">-</td></tr>"
@@ -581,6 +788,8 @@ def render_html(report: Mapping[str, Any]) -> str:
     parts.append(_cards("Collection", [("Errors", summary.get("collection_errors", 0))]))
 
     parts.extend(_assurance(report))
+    parts.extend(_command_section(report))
+    parts.extend(_parser_coverage_section(report))
     parts.append("<h2>Activity tree</h2>")
     parts.append(_toolbar(tree))
     parts.append("".join(_device(d) for d in tree) or '<p class="meta">no devices</p>')

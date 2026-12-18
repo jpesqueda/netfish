@@ -45,15 +45,75 @@ def is_read_only(command: str) -> bool:
     return words[0] in _READ_ONLY
 
 
-def read_command_file(path: Path) -> list[str]:
+def read_command_specs(path: Path) -> tuple[list[str], dict[str, float]]:
+    """Commands of a command file and their per-command timeouts (0.3.2).
+
+    A text file has one command per line (``#`` / ``!`` comments). A YAML file
+    (``.yaml`` / ``.yml``) has ``commands:`` with strings or
+    ``{command: ..., timeout: seconds}`` entries.
+    """
     if not path.is_file():
         raise TestbedError(f"command file not found: {path}")
+    text = path.read_text(encoding="utf-8-sig")
     out: list[str] = []
-    for line in path.read_text(encoding="utf-8-sig").splitlines():
+    timeouts: dict[str, float] = {}
+    if path.suffix.lower() in (".yaml", ".yml"):
+        import yaml
+
+        try:
+            data = yaml.safe_load(text) or {}
+        except yaml.YAMLError as exc:
+            raise TestbedError(f"{path}: invalid YAML: {exc}") from exc
+        items = data.get("commands") if isinstance(data, dict) else data
+        if not isinstance(items, list):
+            raise TestbedError(f"{path}: expected a 'commands:' list")
+        for it in items:
+            if isinstance(it, str):
+                cmd, tmo = it, None
+            elif isinstance(it, dict) and it.get("command"):
+                cmd, tmo = str(it["command"]), it.get("timeout")
+            else:
+                raise TestbedError(f"{path}: invalid command entry {it!r}")
+            cmd = " ".join(cmd.split())
+            out.append(cmd)
+            if tmo is not None:
+                try:
+                    value = float(tmo)
+                except (TypeError, ValueError) as exc:
+                    raise TestbedError(f"{path}: {cmd!r}: timeout must be a number") from exc
+                if value <= 0:
+                    raise TestbedError(f"{path}: {cmd!r}: timeout must be > 0")
+                timeouts[cmd] = value
+        return out, timeouts
+    for line in text.splitlines():
         line = line.strip()
         if line and not line.startswith(("#", "!")):
             out.append(line)
-    return out
+    return out, timeouts
+
+
+def read_command_file(path: Path) -> list[str]:
+    return read_command_specs(path)[0]
+
+
+def _file_record(path: Path | str | None, *, content: bool = True) -> dict[str, Any] | None:
+    """Path, SHA-256 and (optionally) content of an input file, for POST --reuse-pre.
+
+    Content is kept only for files that hold no credentials (profiles, command
+    files, rules, expected changes, assurance policies); a testbed keeps only its
+    checksum."""
+    if not path:
+        return None
+    import hashlib
+
+    p = Path(path)
+    if not p.is_file():
+        return {"path": str(path), "sha256": None}
+    data = p.read_bytes()
+    rec: dict[str, Any] = {"path": str(p.resolve()), "sha256": hashlib.sha256(data).hexdigest()}
+    if content:
+        rec["content"] = data.decode("utf-8-sig", errors="replace")
+    return rec
 
 
 # --------------------------------------------------------------------------- #
@@ -74,6 +134,10 @@ def add_parsers(sub: Any) -> None:
                            help="Reuse the PRE settings: devices, profile, features, "
                                 "commands, timeouts and validation files (never passwords; "
                                 "platforms and capabilities are verified again)")
+            p.add_argument("--use-current-files", action="store_true",
+                           help="With --reuse-pre: when a PRE input file (profile, rules, "
+                                "expected changes, assurance policy) changed since PRE, use "
+                                "the current file instead of the copy stored in the PRE")
             _validation_args(p)
             _assurance_args(p)
             p.add_argument("--report", metavar="FORMATS",
@@ -535,6 +599,13 @@ def _backend_settings(args: argparse.Namespace) -> dict[str, Any]:
     return {"conn_timeout": args.conn_timeout}
 
 
+def _command_timeouts(args: argparse.Namespace) -> dict[str, float]:
+    out = dict(getattr(args, "_reuse_timeouts", None) or {})
+    if args.command_file:
+        out.update(read_command_specs(args.command_file)[1])
+    return out
+
+
 def _commands(args: argparse.Namespace) -> list[str]:
     cmds = list(args.commands)
     if args.command_file:
@@ -586,20 +657,63 @@ def _apply_reuse_pre(args: argparse.Namespace, activity: Any) -> Path:
     if not args.commands and not args.command_file and st.get("commands"):
         args.commands = list(st["commands"])
         used.append(f"{len(args.commands)} custom commands")
+    if st.get("command_timeouts") and not args.command_file:
+        args._reuse_timeouts = dict(st["command_timeouts"])
     if st.get("backup") and not args.backup:
         args.backup = True
+    if not args.parser_order and st.get("parser_order"):
+        args.parser_order = st["parser_order"]
+    if st.get("auto_learn") is False:
+        args.no_auto_learn = True
     for key in ("timeout", "backup_timeout", "conn_timeout", "retries", "workers", "backend"):
         if getattr(args, key, None) == _DEFAULTS[key] and st.get(f"cli_{key}") is not None:
             setattr(args, key, st[f"cli_{key}"])
     if not args.command_retries and st.get("command_retries"):
         args.command_retries = int(st["command_retries"])
+    files = st.get("files") or {}
     val = st.get("validation") or {}
-    if not args.rules and val.get("rules") and Path(val["rules"]).is_file():
-        args.rules = Path(val["rules"])
-        used.append(f"rules {args.rules}")
-    if not args.expected and val.get("expected") and Path(val["expected"]).is_file():
-        args.expected = Path(val["expected"])
-        used.append(f"expected changes {args.expected}")
+    keep = Path(pre_dir).resolve().parent / ".reuse-pre"
+    for attr, kind, label in (("rules", "rules", "rules"),
+                              ("expected", "expected", "expected changes"),
+                              ("assurance_policy", "assurance_policy", "assurance policy")):
+        if not hasattr(args, attr) or getattr(args, attr):
+            continue  # given explicitly: that is the override
+        path = _reuse_file(files.get(kind), (val.get(kind) if kind != "assurance_policy"
+                                             else None), keep, kind, args)
+        if path is not None:
+            setattr(args, attr, path)
+            used.append(f"{label} {path}")
+    if args.profile and files.get("profile"):
+        rec = files["profile"]
+        if Path(str(args.profile)).suffix.lower() in (".yaml", ".yml"):
+            path = _reuse_file(rec, str(args.profile), keep, "profile", args)
+            if path is not None:
+                args.profile = str(path)
+        elif rec.get("sha256"):
+            import hashlib
+
+            from .profiles import _builtin_dir
+
+            entry = _builtin_dir().joinpath(f"{str(args.profile).lower()}.yaml")
+            now_sha = (hashlib.sha256(entry.read_bytes()).hexdigest() if entry.is_file()
+                       else None)
+            if now_sha != rec["sha256"] and rec.get("content"):
+                if getattr(args, "use_current_files", False):
+                    print(f"  note: built-in profile {args.profile!r} changed since PRE; "
+                          "using the current one (--use-current-files)")
+                else:
+                    keep.mkdir(parents=True, exist_ok=True)
+                    copy = keep / f"profile_{str(args.profile).lower()}.yaml"
+                    copy.write_text(rec["content"], encoding="utf-8")
+                    print(f"  note: built-in profile {args.profile!r} changed since PRE; "
+                          f"using the PRE copy {copy} (--use-current-files to override)")
+                    args.profile = str(copy)
+    tb = files.get("testbed")
+    if tb and args.testbed and tb.get("sha256"):
+        now = _file_record(args.testbed, content=False) or {}
+        if now.get("sha256") and now["sha256"] != tb["sha256"]:
+            print(f"  warning: testbed {args.testbed} changed since PRE (checksum differs); "
+                  "device identities are verified again")
     if not args.change and pre.change_id:
         args.change = pre.change_id
     print(f"Reusing PRE settings from {pre_dir}: {', '.join(used) or 'timeouts only'} "
@@ -609,9 +723,60 @@ def _apply_reuse_pre(args: argparse.Namespace, activity: Any) -> Path:
     return Path(pre_dir)
 
 
+def _reuse_file(rec: dict[str, Any] | None, legacy: str | None, keep: Path, kind: str,
+                args: argparse.Namespace) -> Path | None:
+    """The file to use on POST for a PRE input file: the original when unchanged,
+    else the copy stored in the PRE (or the current file with --use-current-files)."""
+    if rec is None:
+        if legacy and Path(legacy).is_file():
+            return Path(legacy)  # snapshot from 0.3.1: path only
+        return None
+    path = Path(rec["path"]) if rec.get("path") else None
+    now = _file_record(path, content=False) if path else None
+    if now and now.get("sha256") and now["sha256"] == rec.get("sha256"):
+        return path
+    if now and now.get("sha256") and getattr(args, "use_current_files", False):
+        print(f"  note: {kind} {path} changed since PRE; using the current file "
+              "(--use-current-files)")
+        return path
+    if rec.get("content") is None:
+        return path if path and path.is_file() else None
+    keep.mkdir(parents=True, exist_ok=True)
+    copy = keep / f"{kind}{(path.suffix if path else '') or '.yaml'}"
+    copy.write_text(rec["content"], encoding="utf-8")
+    state = "changed" if now and now.get("sha256") else "is missing"
+    print(f"  note: {kind} {path} {state} since PRE; using the PRE copy {copy} "
+          "(--use-current-files to take the current file)")
+    return copy
+
+
 def _collection_settings(args: argparse.Namespace, devices: list[Any]) -> dict[str, Any]:
     """What POST --reuse-pre needs. Never passwords or other secrets."""
+    from .normalize import NORMALIZATION_VERSION
+    from .parsing.user import registered_dirs
+
+    prof_file = None
+    if args.profile:
+        pp = Path(str(args.profile))
+        if pp.suffix.lower() in (".yaml", ".yml") or pp.is_file():
+            prof_file = pp
+        else:
+            from .profiles import _builtin_dir
+
+            entry = _builtin_dir().joinpath(f"{str(args.profile).lower()}.yaml")
+            prof_file = Path(str(entry)) if entry.is_file() else None
     st: dict[str, Any] = {
+        "files": {k: v for k, v in {
+            "profile": _file_record(prof_file),
+            "command_file": _file_record(args.command_file),
+            "rules": _file_record(getattr(args, "rules", None)),
+            "expected": _file_record(getattr(args, "expected", None)),
+            "assurance_policy": _file_record(getattr(args, "assurance_policy", None)),
+            "testbed": _file_record(args.testbed, content=False),
+        }.items() if v},
+        "command_timeouts": _command_timeouts(args),
+        "parser_dirs": [str(d.get("path")) for d in registered_dirs()],
+        "normalization_version": NORMALIZATION_VERSION,
         "devices": [d.name for d in devices] if args.devices else [],
         "profile_source": str(args.profile) if args.profile else None,
         "command_file": str(args.command_file) if args.command_file else None,
@@ -701,6 +866,12 @@ def _collect(args: argparse.Namespace) -> int:
     phase = args.cmd
     activity = _activity(args.output, args.change)
     reuse_pre: Path | None = None
+    if phase == "post" and args.pre and not (args.host or args.host_file or args.testbed) \
+            and not getattr(args, "reuse_pre", False):
+        # 0.3.2: "netfish post --pre DIR -u admin" reuses the PRE settings
+        args.reuse_pre = True
+        if str(args.output) == "." and not args.change:
+            args.output = _activity_base(Path(args.pre))
     if phase == "post" and getattr(args, "reuse_pre", False):
         reuse_pre = _apply_reuse_pre(args, activity)
         activity = _activity(args.output, args.change)
@@ -729,10 +900,13 @@ def _collect(args: argparse.Namespace) -> int:
             except (RegistryError, OSError) as exc:
                 raise TestbedError(f"--command-registry {f}: {exc}") from exc
     profile = load_profile(args.profile) if args.profile else None  # validated up front
-    features = list(dict.fromkeys(args.features or ([] if profile else DEFAULT_FEATURES)))
+    commands = _commands(args)
+    # 0.3.2 Custom Commands Mode: a command list without profile or -f runs ONLY those
+    # commands (plus discovery); default learn features are added only without both.
+    features = list(dict.fromkeys(args.features or (
+        [] if profile or commands else DEFAULT_FEATURES)))
     for f in features:
         get_feature(f)  # unknown feature -> error before connecting
-    commands = _commands(args)
     backup = True if args.backup else None  # None: the profile decides
     base: Snapshot | None = None
     retry_only: list[str] = []
@@ -828,6 +1002,7 @@ def _collect(args: argparse.Namespace) -> int:
                 change_id=args.change, label=phase, retries=args.retries, profile=profile,
                 backup=backup, command_timeout=args.timeout,
                 backup_timeout=args.backup_timeout, progress=tracker,
+                command_timeouts=_command_timeouts(args),
                 auto_learn=not args.no_auto_learn, command_retries=args.command_retries,
                 registry=registry, collection_settings=settings, phase=phase,
                 on_device_done=lambda sn, name: _checkpoint(ckpt, sn, name))
@@ -1099,6 +1274,18 @@ def _wait_convergence(args: argparse.Namespace, activity: Any, collect: Callable
                           ("Convergence evidence", str(root))]
         print(f"    waiting {args.convergence_interval:g}s before the next collection...")
         _sleep(args.convergence_interval)
+
+
+def _activity_base(pre_dir: Path) -> Path:
+    """Base directory (-o) of the activity that holds ``pre_dir``."""
+    from .snapshot import Snapshot
+
+    root = pre_dir.resolve().parent
+    try:
+        change = Snapshot.load(pre_dir, verify=False).change_id
+    except SnapshotError:
+        change = None
+    return root.parent if change and root.name == change else root
 
 
 def _activity(output: Path, change: str | None) -> Any:

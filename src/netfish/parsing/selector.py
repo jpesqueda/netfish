@@ -4,14 +4,21 @@ For a (platform, command, output) the selector tries parser candidates in a
 configurable order and returns a :class:`ParseOutcome` that says *what*
 happened, not only the data:
 
+0. ``user``    - user-defined parsers from registered directories (0.3.2,
+   :mod:`netfish.parsing.user`): an explicit override;
 1. ``native``  - parsers shipped with netfish (:mod:`netfish.parsers`);
-2. ``plugin``  - parsers registered by third-party packages (entry point
+2. ``genie_native`` - Genie-derived parsers adapted to run stand-alone
+   (0.3.2, :mod:`netfish.genie_derived`, Apache 2.0);
+3. ``plugin``  - parsers registered by third-party packages (entry point
    ``netfish.parsers``) for that platform and command;
-3. ``ntc``     - NTC Templates / TextFSM, when ``ntc-templates`` is installed;
-4. ``genie``   - Cisco Genie parsers, when ``genie.libs.parser`` is installed;
-5. RAW fallback - no parser: the output is kept as evidence only.
+4. ``ntc``     - NTC Templates / TextFSM, when ``ntc-templates`` is installed;
+5. ``genie``   - Cisco Genie parsers, when ``genie.libs.parser`` is installed;
+6. RAW fallback - no parser: the output is kept as evidence only.
 
-The default order is ``native, plugin, ntc, genie``. It can be changed with
+The default order is ``user, native, genie_native, plugin, ntc, genie``. Every
+candidate reads the same RAW output: a command is never executed again to try
+another parser. When no candidate knows the requested spelling, the verified
+aliases of the command registry are tried (never guessed abbreviations). It can be changed with
 ``ParserSelector(order=...)`` or the ``NETFISH_PARSER_ORDER`` environment
 variable (comma separated). Learn features use only the schema-compatible
 candidates (``native``, ``plugin``, ``genie``); NTC output has a different shape.
@@ -37,7 +44,7 @@ from ..collection.registry import CommandRegistry, get_registry
 from ..collection.status import ParseStatus
 from ..exceptions import EmptyOutputError, ParserNotFoundError
 
-CANDIDATES = ("native", "plugin", "ntc", "genie")
+CANDIDATES = ("user", "native", "genie_native", "plugin", "ntc", "genie")
 
 #: answers that mean "the feature/process is not configured" rather than a
 #: rejected command or a parser problem. Only short outputs are considered.
@@ -60,7 +67,7 @@ def feature_not_enabled(output: str) -> bool:
     text = (output or "").strip()
     return bool(text) and len(text.splitlines()) <= 3 and bool(FEATURE_NOT_ENABLED.search(text))
 FEATURE_CANDIDATES = frozenset({"native", "plugin", "genie"})
-DEFAULT_ORDER = ("native", "plugin", "ntc", "genie")
+DEFAULT_ORDER = ("user", "native", "genie_native", "plugin", "ntc", "genie")
 ORDER_ENV = "NETFISH_PARSER_ORDER"
 #: netfish platform -> ntc-templates platform name
 NTC_PLATFORMS = {"ios": "cisco_ios", "iosxe": "cisco_ios", "nxos": "cisco_nxos",
@@ -89,6 +96,11 @@ class ParseOutcome:
     #: candidates tried, in order, with their result
     tried: list[str] = field(default_factory=list)
     data: Any = field(default=None, repr=False)
+    #: 0.3.2: netfish schema the result normalizes to, and the spelling actually parsed
+    schema: str | None = None
+    normalization_version: str | None = None
+    parsed_as: str | None = None
+    provenance: dict[str, Any] | None = None
     #: the last exception raised by a candidate (not serialized)
     exception: BaseException | None = field(default=None, repr=False, compare=False)
 
@@ -111,7 +123,18 @@ class ParseOutcome:
             out["error"] = self.error
         if self.tried:
             out["tried"] = list(self.tried)
+        if self.schema:
+            out["schema"] = self.schema
+            out["normalization_version"] = self.normalization_version
+        if self.parsed_as and self.parsed_as != self.command:
+            out["parsed_as"] = self.parsed_as
+        if self.provenance:
+            out["provenance"] = self.provenance
         return out
+
+    @property
+    def backend(self) -> str | None:
+        return self.parser.split(":", 1)[0] if self.parser else None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ParseOutcome:
@@ -121,12 +144,40 @@ class ParseOutcome:
                    duration=float(data.get("duration", 0.0)), coverage=data.get("coverage"),
                    schema_valid=data.get("schema_valid"),
                    warnings=list(data.get("warnings") or []), error=data.get("error"),
-                   tried=list(data.get("tried") or []))
+                   tried=list(data.get("tried") or []), schema=data.get("schema"),
+                   normalization_version=data.get("normalization_version"),
+                   parsed_as=data.get("parsed_as"), provenance=data.get("provenance"))
 
 
 # --------------------------------------------------------------------------- #
 # Output helpers
 # --------------------------------------------------------------------------- #
+_HEADER = re.compile(r"^\s*\S+(?:\s\S+)*(?:\s{2,}\S+(?:\s\S+)*)+\s*$")
+_EMPTY_SENTENCE = re.compile(
+    r"(?i)\b(?:total\b.*\b0\b|no\s+\S+(?:\s+\S+)?\s+(?:found|entries|configured|"
+    r"exist|present|available)|0\s+(?:entries|neighbors|sessions|bindings|routes|ports)|"
+    r"not\s+(?:enabled|configured|running|found))")
+
+
+def looks_like_empty_table(output: str) -> bool:
+    """True when every data line is a header, legend, separator or "nothing here" line.
+
+    Used before accepting an *empty* parser result as ``VALID_EMPTY``: a table
+    header without rows, ``Total ... 0`` or ``No ... found`` qualify; arbitrary
+    text does not.
+    """
+    lines = data_lines(output)
+    if not lines:
+        return True
+    if any(_EMPTY_SENTENCE.search(ln) for ln in lines):
+        return True
+    _cov, rows = table_coverage(output, {})
+    if rows:
+        return False
+    return any(_HEADER.match(ln) for ln in lines) or any(
+        ln.strip().endswith(":") or " - " in ln for ln in lines)
+
+
 def data_lines(output: str) -> list[str]:
     """Non-empty lines that are not separators."""
     return [ln for ln in output.replace("\r", "").splitlines()
@@ -277,12 +328,36 @@ class ParserSelector:
             if cand in ("native", "plugin"):
                 if route is not None and route[1] == cand:
                     out.append(cand)
+            elif cand == "user":
+                if self._user_parser(platform, command) is not None:
+                    out.append(cand)
+            elif cand == "genie_native":
+                if self._genie_native_route(platform, command) is not None:
+                    out.append(cand)
             elif cand == "ntc":
                 if self._ntc_template(platform, command):
                     out.append(cand)
             elif cand == "genie" and self._genie_has(platform, command):
                 out.append(cand)
         return out
+
+    @staticmethod
+    def _user_parser(platform: str, command: str) -> Any:
+        from .user import get_user_parsers
+
+        try:
+            return get_user_parsers().find(platform, command)
+        except Exception:  # a broken user directory must not stop the collection
+            return None
+
+    @staticmethod
+    def _genie_native_route(platform: str, command: str) -> Any:
+        from ..genie_derived import get_engine as genie_engine
+
+        try:
+            return genie_engine().lookup(platform, command)
+        except ParserNotFoundError:
+            return None
 
     @staticmethod
     def _genie_has(platform: str, command: str) -> bool:
@@ -307,6 +382,13 @@ class ParserSelector:
 
     def _run(self, cand: str, platform: str, command: str,
              output: str) -> tuple[Any, str, str | None]:
+        if cand == "user":
+            up = self._user_parser(platform, command)
+            return up.parse(output), up.name, up.version
+        if cand == "genie_native":
+            cls, kwargs = self._genie_native_route(platform, command)
+            data = cls().parse(output, **kwargs)
+            return data, f"genie_native:{cls.__module__}.{cls.__name__}", _version("netfish")
         if cand in ("native", "plugin"):
             from ..engine import get_engine
 
@@ -348,12 +430,29 @@ class ParserSelector:
             out.warnings.append("feature not enabled on the device")
             out.duration = time.perf_counter() - t0
             return out
+        from ..status import classify_cli_error
+
+        if classify_cli_error(output or "") is not None:
+            out.status = ParseStatus.UNSUPPORTED
+            out.warnings.append("the device rejected the command (CLI error reply)")
+            out.duration = time.perf_counter() - t0
+            return out
         avail = self.available(platform, command, allowed)
+        parse_cmd = command
+        if not avail and spec is not None:
+            for spelling in spec.spellings():
+                if spelling.lower() != command.lower():
+                    avail = self.available(platform, spelling, allowed)
+                    if avail:
+                        parse_cmd = spelling
+                        out.warnings.append(f"parsed as the registry alias {spelling!r}")
+                        break
+        out.parsed_as = parse_cmd
         rows_needed = data_lines(output)
         last_error: str | None = None
         for cand in avail:
             try:
-                data, name, ver = self._run(cand, platform, command, output)
+                data, name, ver = self._run(cand, platform, parse_cmd, output)
             except EmptyOutputError as exc:
                 out.tried.append(f"{cand}: no data")
                 last_error, out.exception = f"{cand}: {exc}", exc
@@ -369,6 +468,15 @@ class ParserSelector:
                     out.tried.append(f"{cand}: empty result")
                     last_error = f"{cand}: the parser returned no data"
                     out.exception = EmptyOutputError(f"{name}: the output produced no data")
+                    out.parser = out.parser_version = None
+                    out.data = None
+                    continue
+                if len(rows_needed) <= 5 and not looks_like_empty_table(output):
+                    # 0.3.2: an empty structure for an output that is neither an empty
+                    # table nor a "nothing configured" answer is not a valid empty result
+                    out.tried.append(f"{cand}: empty result for unrecognized text")
+                    last_error = (f"{cand}: the parser returned an empty structure and the "
+                                  "output does not look like an empty table")
                     out.parser = out.parser_version = None
                     out.data = None
                     continue
@@ -398,8 +506,31 @@ class ParserSelector:
             else:
                 out.status = ParseStatus.PARSE_ERROR
                 out.error = last_error
+        if out.data is not None and out.status.has_data:
+            self._annotate(out, platform, parse_cmd)
         out.duration = time.perf_counter() - t0
         return out
+
+    @staticmethod
+    def _annotate(out: ParseOutcome, platform: str, command: str) -> None:
+        """Record the netfish schema and provenance of a successful parse."""
+        from .schemas import normalize_result
+
+        try:
+            norm = normalize_result(platform, command, out.parser, out.data)
+        except Exception as exc:  # normalization never hides the parsed data
+            out.warnings.append(f"normalization failed: {type(exc).__name__}: {exc}")
+            return
+        out.schema = norm.schema
+        out.normalization_version = norm.normalization_version
+        if out.backend == "genie_native":
+            from ..genie_derived import get_engine as genie_engine
+
+            try:
+                cls, _ = genie_engine().lookup(platform, command)
+                out.provenance = cls.provenance()
+            except ParserNotFoundError:
+                pass
 
 
 _default: ParserSelector | None = None
