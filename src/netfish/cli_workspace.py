@@ -101,7 +101,9 @@ def add_parsers(tsub: Any) -> None:
     act.add_argument("--delete", metavar="NAME", help="Delete a saved view")
     filter_args(v)
 
-    b = tsub.add_parser("bulk", help="Hide, remove, exclude or restore devices by filter")
+    b = tsub.add_parser("bulk", help="Hide, remove, exclude or restore devices by filter",
+                        description="Choose devices with filters or --device. restore without "
+                                    "any restores every device and deletes the lasting rules.")
     workspace(b)
     b.add_argument("action", choices=[*ACTIONS, "restore"])
     for f in (*FILTER_FIELDS, "model", "site", "group", "hostname", "subnet", "depth"):
@@ -380,12 +382,13 @@ def _bulk(args: argparse.Namespace) -> int:
     except ValueError as exc:
         raise TestbedError(str(exc)) from exc
     names = _split(args.device)
-    if bool(cond) == bool(names):
+    everything = args.action == "restore" and not cond and not names
+    if bool(cond) == bool(names) and not everything:
         raise TestbedError("give either --device or at least one filter (--category, ...)")
     if args.formats and args.action != "exclude":
         raise TestbedError("--formats only works with exclude")
     topo = ws.topology()
-    ids = names or sorted(i for i, n in topo.nodes.items() if matches(n, cond))
+    ids = names or sorted(i for i, n in topo.nodes.items() if everything or matches(n, cond))
     missing = [i for i in ids if i not in topo.nodes]
     if missing:
         raise TestbedError("unknown device(s): " + ", ".join(missing))
@@ -398,7 +401,7 @@ def _bulk(args: argparse.Namespace) -> int:
         return int(ExitCode.OK)
     target: Any = names or cond
     if args.action == "restore":
-        ws.restore(target, reason=args.reason)
+        ws.restore(None if everything else target, reason=args.reason)
     elif args.action == "exclude":
         ws.exclude(target, _split([args.formats]) if args.formats else None,
                    persistent=args.persistent, reason=args.reason)

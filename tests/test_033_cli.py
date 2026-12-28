@@ -6,6 +6,7 @@ import json
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -99,7 +100,9 @@ def test_bulk_views_export(project: Path, capsys: pytest.CaptureFixture[str]) ->
     assert len(NetworkTopology.load(project / "Exports" / "s.json").nodes) == 2
     assert main(["topology", "export", *w, "-F", "json", "--view", "nope"]) == 2
     assert main(["topology", "views", *w, "--delete", "Core"]) == 0
-    assert main(["topology", "bulk", "restore", *w]) in (0, 2)
+    assert main(["topology", "bulk", "restore", *w]) == 0  # everything, rules included
+    ws = Workspace.load(project)
+    assert ws.counts() == before and not ws.data["policies"]
 
 
 def test_export_name_cannot_leave_the_folder(project: Path, tmp_path: Path) -> None:
@@ -252,3 +255,72 @@ def test_every_menu_command_is_accepted_by_the_real_parser(
     assert len(seen) == 2
     for argv in seen:
         _build().parse_args(argv)
+
+
+# --------------------------------------------------------------------------- #
+# Two discovery rounds through the real command, collector and snapshots
+# --------------------------------------------------------------------------- #
+@pytest.fixture
+def two_rounds(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Discovered neighbors are answered by the mock lab instead of SSH."""
+    from netfish import cli_activity
+
+    real, asked = cli_activity._collect, []  # type: ignore[var-annotated]
+
+    def collect(args: Any) -> int:
+        records = getattr(args, "_reuse_records", None)
+        if records:
+            asked.append([r["name"] for r in records])
+            for r in records:  # each device gets the credentials of its own profile
+                class Rec:
+                    name = r["name"]
+                cred = args._credentials_for(Rec, True)
+                assert cred is None or cred["username"] == "ops"
+            args.testbed, args.devices, args._reuse_records = LAB, asked[-1], None
+        return int(real(args))
+
+    monkeypatch.setattr("netfish.cli_activity._collect", collect)
+    monkeypatch.setenv("NF33_PW", "x")
+    return asked
+
+
+@pytest.mark.parametrize(("mode", "want"), [
+    (["--recursive", "--scope", "10.0.0.1/32"], [["DIST1"]]),
+    (["--selective", "--select", "DIST2"], [["DIST2"]]),
+    (["--selective", "--select-category", "switch", "--deny", "DIST1"], [["DIST2"]]),
+    (["--seed-only"], [])])
+def test_discovery_rounds(mode: list[str], want: list[list[str]], tmp_path: Path,
+                          two_rounds: list[list[str]]) -> None:
+    prof = tmp_path / "prof.yaml"
+    prof.write_text(PROFILES, "utf-8")
+    root = tmp_path / "p"
+    assert main(["topology", "discover", "-t", str(LAB), "-d", "ACC-SW1", "-o", str(root),
+                 "--credential-profiles", str(prof), "--no-progress", "-F", "json", *mode]) == 0
+    assert two_rounds == want
+    nodes = Workspace.load(root).original.nodes
+    collected = {n.id for n in nodes.values() if n.verified}
+    assert collected == {"ACC-SW1", *[d for r in want for d in r]}
+    assert {"DIST1", "DIST2"} <= set(nodes)  # drawn in every mode
+    if "--recursive" in mode:
+        assert nodes["DIST2"].access_status == "OUT_OF_SCOPE"
+    plan = json.loads((root / "Discovery" / "Collection_Plan.json").read_text("utf-8"))
+    assert "DIST2" in json.dumps(plan)
+
+
+def test_selective_menu_on_a_terminal(tmp_path: Path, two_rounds: list[list[str]],
+                                      monkeypatch: pytest.MonkeyPatch,
+                                      capsys: pytest.CaptureFixture[str]) -> None:
+    prof = tmp_path / "prof.yaml"
+    prof.write_text(PROFILES, "utf-8")
+    argv = ["topology", "discover", "-t", str(LAB), "-d", "ACC-SW1", "-o", str(tmp_path / "p"),
+            "--credential-profiles", str(prof), "--no-progress", "-F", "json", "--selective"]
+    assert main(argv) == 2  # no terminal and nothing selected
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    answers = iter(["q"])
+    monkeypatch.setattr("builtins.input", lambda p="": next(answers))
+    monkeypatch.setattr("netfish.topology.picker.pick.__kwdefaults__",
+                        {"ask": lambda p: next(answers), "say": print, "table": None})
+    assert main(argv) == 0 and "evidence stays" in capsys.readouterr().out
+    answers = iter(["1", "c"])
+    assert main([*argv, "--timestamp"]) == 0
+    assert sorted(two_rounds[0]) == ["DIST1", "DIST2"]

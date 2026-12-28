@@ -24,6 +24,13 @@ and no third-party library is used.
 * **Groups / containers** when `--group-by` is used.
 * No macros, no external references, no embedded scripts, no proprietary stencils.
 
+## From an edited topology (0.3.3)
+
+`netfish topology export --workspace DIR -F vsdx` writes the visible devices with the
+positions, groups, colors, shapes and labels of the editor. Manual objects are dotted and
+have `Source: MANUAL` in their Shape Data. The editor page also writes a one-page `.vsdx`
+by itself; both pass the same structural check.
+
 ## Structural check
 
 After writing, Netfish re-opens the file and checks it (`validate_vsdx`): content

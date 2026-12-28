@@ -20,6 +20,9 @@ reviewed in Git.
 * Labels use `html=0`: device text is never interpreted as HTML by draw.io. Control
   characters are removed and long values are cut.
 
+`netfish topology export --workspace DIR -F drawio` (0.3.3) writes the edited topology with
+its positions, groups, colors and shapes; the editor page writes a one-page version.
+
 Verification: generated files are parsed in the automated tests (XML structure, pages,
 layers, edges pointing to existing cells). They were **not** opened in the draw.io
 desktop or web application in the build environment; that check is pending (open

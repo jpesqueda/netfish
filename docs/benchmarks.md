@@ -1,4 +1,25 @@
-# Benchmarks (0.3.2)
+# Benchmarks
+
+## Topology workspace and editor (0.3.3)
+
+`python examples/topology_benchmark.py --browser CHROME`, run on 2026-12-28 on a Linux
+container (4 CPUs, CPython 3.13, headless Chrome). Synthetic campus with switches, access
+points, phones and other neighbors; median of 3 runs (exports: 1 run). Your numbers will
+differ; Windows was not measured.
+
+| Devices | Links | Build | Validate | Layout | Hide + undo | vsdx | drawio | xlsx | Editor file | Browser: open | hide | undo | layout |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 29 | 36 | 0.00 s | 0.00 s | 0.00 s | 3 ms | 0.13 s | 0.02 s | 0.14 s | 0.00 s / 0.4 MB | 0.16 s | 8 ms | 14 ms | 16 ms |
+| 100 | 122 | 0.01 s | 0.00 s | 0.02 s | 12 ms | 0.44 s | 0.06 s | 0.22 s | 0.01 s / 0.8 MB | 0.19 s | 11 ms | 12 ms | 12 ms |
+| 249 | 305 | 0.04 s | 0.01 s | 0.05 s | 35 ms | 1.38 s | 0.19 s | 0.47 s | 0.03 s / 1.6 MB | 0.29 s | 21 ms | 30 ms | 28 ms |
+| 500 | 614 | 0.06 s | 0.02 s | 0.12 s | 72 ms | 2.92 s | 0.40 s | 0.87 s | 0.06 s / 2.9 MB | 0.42 s | 20 ms | 41 ms | 45 ms |
+| 1000 | 1230 | 0.19 s | 0.06 s | 0.24 s | 152 ms | 5.31 s | 0.85 s | 1.89 s | 0.14 s / 5.7 MB | 0.67 s | 46 ms | 76 ms | 60 ms |
+
+*Hide* and *undo* are one bulk change of every access point and phone (70 % of the devices),
+until the page has drawn the result. `vsdx`, `drawio` and `xlsx` are the multi-page exports
+of `netfish topology export`.
+
+# Benchmarks of 0.3.2
 
 Measured numbers only. Raw results: [benchmarks-0.3.2.json](benchmarks-0.3.2.json).
 Reproduce with:

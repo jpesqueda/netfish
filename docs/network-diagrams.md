@@ -1,4 +1,7 @@
-# Network diagrams (0.3.2)
+# Network diagrams (0.3.3)
+
+The editable version of a diagram is the [topology editor](topology-editor.md); its files
+come from `netfish topology export`. This page is about `netfish diagram`.
 
 ```bash
 netfish diagram --snapshot out/CHG1/Pre_Checks                       # HTML (default)
@@ -18,7 +21,7 @@ netfish diagram --snapshot PRE -F html --redact                       # shareabl
 | `json` | `<name>.json` | none | the topology model (re-usable with `--topology`) |
 | `graphml` | `<name>.graphml` | none | yEd, Gephi, NetworkX |
 | `svg` | `<name>.svg` | none | static picture |
-| `xlsx` | `<name>.xlsx` | `[excel]` (openpyxl) | inventory, links, port-channels, redundancy, findings |
+| `xlsx` | `<name>.xlsx` | `[excel]` (openpyxl) | up to 25 sheets; see [excel-export.md](excel-export.md) |
 | `png` | `<name>.png` | `cairosvg` (not an extra) | rendered from the SVG; fails clearly when missing |
 
 `-F all` = `html,vsdx,drawio,json,graphml,svg`. Every exporter is written with the
@@ -30,8 +33,10 @@ optional packages.
 
 | Option | Effect |
 |---|---|
-| `--view physical\|logical\|both` | which links are drawn (default both) |
-| `--layout` | `automatic`, `hierarchical`, `core-distribution-access`, `spine-leaf`, `force-directed`, `radial`, `ring`, `grid` |
+| `--view physical\|logical\|both` | which links are drawn (default physical; the logical pages are always written) |
+| `--view NAME` | a network view: `infrastructure-only`, `campus`, `no-endpoints`, ... (combine: `physical,campus`) |
+| `--include-…` / `--exclude-…` | `category`, `family`, `vendor`, `role` ([bulk-management.md](bulk-management.md)) |
+| `--layout` | `automatic`, `hierarchical`, `core-distribution-access`, `spine-leaf`, `force-directed`, `radial`, `ring`, `grid`, `dual-core`, `hub-and-spoke`, `mesh`, `manual` |
 | `--group-by site\|role\|vendor\|family\|group` | containers (Draw.io swimlanes, Visio groups, HTML collapsible groups) |
 | `--collapse-port-channels` | one line per port-channel instead of one per member |
 | `--hide-interfaces` / `--hide-mgmt-ip` | shorter labels |

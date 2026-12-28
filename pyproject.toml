@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netfish"
-version = "0.3.2"
+version = "0.3.3"
 description = "Network change assurance and test automation, 100% native on Windows: PRE/POST snapshots, validation, reports, golden baselines, hybrid parsers, network topology, diagrams (HTML, Visio, Draw.io) and cross-device assurance."
 readme = "README.md"
 requires-python = ">=3.10"

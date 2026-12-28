@@ -367,6 +367,12 @@ def test_picker(small: NetworkTopology) -> None:
     assert _pick(small, "6") == []
     with pytest.raises(picker.Cancelled):
         _pick(small, "q")
+    assert set(_pick(small, "3", "2", "c")) <= allowed
+    routers = {n.id for n in small.nodes.values() if n.category == "router"}
+    assert set(_pick(small, "3", "router", "3", "nothing-like-it", "c")) == routers
+    assert len(_pick(small, "4", "catalyst 9500", "c")) == 2
+    assert _pick(small, "c", "zz", "2", "99", "2", "17", "2", "1-3", "5", "2-3", "c") == [
+        "AP-001"]  # 17 is a phone: not allowed; unknown options change nothing
     assert picker.parse_ids("1-3, 5", 5) == [1, 2, 3, 5]
     with pytest.raises(ValueError):
         picker.parse_ids("9", 5)
