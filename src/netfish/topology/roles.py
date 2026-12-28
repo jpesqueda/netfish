@@ -18,7 +18,10 @@ Roles come, in this order, from:
    (a two-tier network gets ``core`` for its collapsed core); a bipartite fabric
    where every leaf connects to every spine gives ``spine`` / ``leaf`` (``border-leaf``
    when a leaf also connects to routers or firewalls);
-4. otherwise ``unknown``.
+4. the hostname (``CORE-02``, ``DIST-01``, ``ACC-SW3``), as weak evidence, only for a
+   switch or router that was not collected or that rule 3 could not place; the role
+   source is then ``hostname``, never ``detected`` (0.3.3);
+5. otherwise ``unknown``.
 
 The hardware model alone never decides a role (a Catalyst 9500 is not always a
 core switch). Every decision is recorded in ``role_evidence`` with its source.
@@ -27,6 +30,7 @@ core switch). Every decision is recorded in ``role_evidence`` with its source.
 from __future__ import annotations
 
 import fnmatch
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -36,7 +40,18 @@ from .models import ROLES, NetworkTopology
 SWITCHES = ("switch", "l3-switch")
 _TYPE_ROLE = {"firewall": "firewall", "load-balancer": "load-balancer",
               "wireless-controller": "wireless-controller", "access-point": "access-point",
-              "phone": "phone", "server": "server"}
+              "phone": "phone", "server": "server", "camera": "endpoint",
+              "printer": "endpoint", "workstation": "endpoint", "iot-device": "endpoint",
+              "storage": "endpoint", "hypervisor": "server"}
+_NAME_ROLE = tuple((re.compile(rf"(?:^|[-_.\d]){word}(?=$|[-_.\d]|SW)", re.IGNORECASE), role)
+                   for word, role in (
+    ("CORE", "core"), ("(?:DIST|DISTRIBUTION|DSW|AGG)", "distribution"),
+    ("(?:ACC|ACCESS|ASW|IDF)", "access"), ("SPINE", "spine"),
+    ("(?:BORDER-?LEAF|BLEAF|BL)", "border-leaf"), ("LEAF", "leaf")))
+
+
+def role_from_name(hostname: str | None) -> str | None:
+    return next((role for rx, role in _NAME_ROLE if rx.search(hostname or "")), None)
 
 
 def load_overrides(path: str | Path | None) -> dict[str, Any]:
@@ -89,6 +104,17 @@ def _access_ports(node: Any) -> int:
 
 
 def apply_roles(topo: NetworkTopology, overrides: Mapping[str, Any]) -> None:
+    _detect(topo, overrides)
+    for node in topo.nodes.values():  # weak evidence last, and labelled as such
+        if node.device_type not in (*SWITCHES, "router") or node.role_source == "user":
+            continue
+        role = role_from_name(node.hostname)
+        if role and role != node.role and (node.role == "unknown" or not node.verified):
+            node.role, node.role_source = role, "hostname"
+            node.role_evidence = [f"hostname {node.hostname!r} (weak evidence, not verified)"]
+
+
+def _detect(topo: NetworkTopology, overrides: Mapping[str, Any]) -> None:
     nb = _neighbors(topo)
     fixed: set[str] = set()
     for node in topo.nodes.values():
@@ -114,8 +140,11 @@ def apply_roles(topo: NetworkTopology, overrides: Mapping[str, Any]) -> None:
         _routers(topo, nb, switches, fixed)
         return
     # access: switches with active access ports and at most a few switch neighbors
+    # (0.3.3: a switch that aggregates several switches and has only a few access ports,
+    # e.g. for servers or a controller, is not an access switch)
     access = {s for s in switches - fixed
-              if _access_ports(topo.nodes[s]) > 0 and topo.nodes[s].verified}
+              if (ports := _access_ports(topo.nodes[s])) > 0 and topo.nodes[s].verified
+              and (len(sw_nb[s]) < 3 or ports >= 3 * len(sw_nb[s]))}
     # discovered switches only seen as a leaf of the switched graph
     access |= {s for s in switches - fixed if not topo.nodes[s].verified
                and len(sw_nb[s]) == 1 and not any(topo.nodes[x].role == "access"

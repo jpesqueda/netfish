@@ -25,7 +25,9 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA = "netfish.topology"
-SCHEMA_VERSION = 1
+#: 2 (0.3.3): classification, access-aware states, provenance and editor fields. Version 1
+#: documents (0.3.2) are migrated when they are read (see :func:`migrate`).
+SCHEMA_VERSION = 2
 
 
 class LinkStatus(str, Enum):
@@ -47,6 +49,9 @@ ROLE_TIER = {"wan-router": 0, "router": 0, "firewall": 0, "load-balancer": 1, "c
              "spine": 1, "distribution": 2, "border-leaf": 2, "leaf": 2,
              "wireless-controller": 2, "access": 3, "access-point": 4, "server": 4,
              "phone": 4, "endpoint": 4, "unknown": 3}
+#: where a device or link comes from. ``MANUAL`` means documented by the user: it is
+#: provenance, never proof that the element exists or works.
+PROVENANCES = ("COLLECTED", "SNAPSHOT", "DISCOVERED", "MANUAL")
 #: physical link kinds and logical link kinds
 PHYSICAL_KINDS = ("ethernet", "stack")
 LOGICAL_KINDS = ("port-channel", "ospf", "bgp", "eigrp", "hsrp", "vrrp")
@@ -87,6 +92,43 @@ class DeviceNode:
     health: str | None = None
     evidence: list[str] = field(default_factory=list)
     position: dict[str, float] | None = None
+    # --- 0.3.3: classification (what it is; the role is what it does) -------- #
+    #: category slug (see :data:`netfish.topology.classify.CATEGORIES`) or a custom one
+    category: str = "unknown"
+    #: HIGH | MEDIUM | LOW | NONE
+    classification_confidence: str = "NONE"
+    classification_source: str = "none"
+    classification_evidence: list[str] = field(default_factory=list)
+    # --- 0.3.3: independent states (see :mod:`.states`) ---------------------- #
+    discovery_status: str = "OBSERVED"
+    access_status: str = "NOT_ATTEMPTED"
+    access_reason: str | None = None
+    collection_status: str = "NOT_COLLECTED"
+    validation_status: str = "UNVERIFIED"
+    operational_status: str = "UNKNOWN"
+    # --- 0.3.3: provenance --------------------------------------------------- #
+    provenance: str = "DISCOVERED"
+    #: hops from the seed devices (0 = seed); independent of role and drawing tier
+    discovery_depth: int | None = None
+    chassis_id: str | None = None
+    first_seen: str | None = None
+    last_seen: str | None = None
+    # --- 0.3.3: documentation (set by the user in the workspace) ------------- #
+    display_name: str | None = None
+    notes: str | None = None
+    icon: str | None = None
+    color: str | None = None
+    locked: bool = False
+    #: fields whose value was typed by the user (the evidence stays in the original)
+    manual_fields: list[str] = field(default_factory=list)
+
+    @property
+    def manual(self) -> bool:
+        return self.provenance == "MANUAL"
+
+    @property
+    def label(self) -> str:
+        return self.display_name or self.hostname or self.id
 
     @property
     def verified(self) -> bool:
@@ -136,6 +178,21 @@ class TopologyLink:
     #: worst cross-device validation status (set by netfish.topology.validation)
     validation: str | None = None
     attributes: dict[str, Any] = field(default_factory=dict)
+    #: 0.3.3: DISCOVERED | MANUAL (documented by the user, not technically verified)
+    provenance: str = "DISCOVERED"
+    #: what kind of link the user documented (fiber, trunk, wan, vpn, ...)
+    link_type: str | None = None
+    label: str | None = None
+    #: free text of the user (``notes`` are netfish's own remarks)
+    comment: str | None = None
+    color: str | None = None
+    manual_fields: list[str] = field(default_factory=list)
+    #: OBSERVED | STALE | NOT_OBSERVED | DOCUMENTED (as for devices)
+    discovery_status: str = "OBSERVED"
+
+    @property
+    def manual(self) -> bool:
+        return self.provenance == "MANUAL"
 
     @property
     def devices(self) -> tuple[str, str]:
@@ -173,6 +230,8 @@ class NetworkTopology:
     #: layout name -> node -> {"x", "y"} (all computed layouts, for the HTML viewer)
     layouts: dict[str, dict[str, dict[str, float]]] = field(default_factory=dict)
     layout: str = "automatic"
+    #: 0.3.3: records that contradict each other (never merged silently)
+    identity_conflicts: list[dict[str, Any]] = field(default_factory=list)
 
     # ------------------------------------------------------------------ #
     def physical_links(self) -> list[TopologyLink]:
@@ -203,8 +262,10 @@ class NetworkTopology:
         for lk in phys:
             by_status[lk.status.value] = by_status.get(lk.status.value, 0) + 1
         roles: dict[str, int] = {}
+        categories: dict[str, int] = {}
         for n in self.nodes.values():
             roles[n.role] = roles.get(n.role, 0) + 1
+            categories[n.category] = categories.get(n.category, 0) + 1
         return {
             "devices": len(self.nodes),
             "collected_devices": sum(1 for n in self.nodes.values() if n.verified),
@@ -214,6 +275,9 @@ class NetworkTopology:
             "logical_links": len(self.logical_links()),
             "links_by_status": dict(sorted(by_status.items())),
             "roles": dict(sorted(roles.items())),
+            "categories": dict(sorted(categories.items())),
+            "manual_devices": sum(1 for n in self.nodes.values() if n.manual),
+            "manual_links": sum(1 for lk in self.links if lk.manual),
             "sites": self.sites(),
             "warnings": len(self.warnings),
         }
@@ -237,6 +301,7 @@ class NetworkTopology:
             "warnings": list(self.warnings),
             "assurance": self.assurance,
             "layouts": self.layouts,
+            "identity_conflicts": list(self.identity_conflicts),
         }
 
     def fingerprint(self) -> str:
@@ -247,12 +312,19 @@ class NetworkTopology:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> NetworkTopology:
-        if data.get("schema") != SCHEMA:
+        if not isinstance(data, dict) or data.get("schema") != SCHEMA:
             raise ValueError("not a netfish topology document (schema "
-                             f"{data.get('schema')!r})")
+                             f"{data.get('schema') if isinstance(data, dict) else None!r})")
         if int(data.get("schema_version") or 0) > SCHEMA_VERSION:
             raise ValueError(f"topology schema version {data.get('schema_version')} is newer "
                              f"than this netfish ({SCHEMA_VERSION})")
+        try:
+            return cls._parse(migrate(data))
+        except (KeyError, TypeError, AttributeError) as exc:
+            raise ValueError(f"invalid topology document: {exc!r}") from exc
+
+    @classmethod
+    def _parse(cls, data: dict[str, Any]) -> NetworkTopology:
         node_fields = {f.name for f in fields(DeviceNode)}
         end_fields = {f.name for f in fields(LinkEnd)}
         link_fields = {f.name for f in fields(TopologyLink)}
@@ -261,7 +333,8 @@ class NetworkTopology:
                    warnings=list(data.get("warnings") or []),
                    redundancy_groups=dict(data.get("redundancy_groups") or {}),
                    assurance=data.get("assurance"), layouts=data.get("layouts") or {},
-                   layout=data.get("layout") or "automatic")
+                   layout=data.get("layout") or "automatic",
+                   identity_conflicts=list(data.get("identity_conflicts") or []))
         for n in data.get("nodes") or []:
             node = DeviceNode(**{k: v for k, v in n.items() if k in node_fields})
             topo.nodes[node.id] = node
@@ -289,9 +362,48 @@ class NetworkTopology:
         return cls.from_dict(data)
 
 
+def migrate(data: dict[str, Any]) -> dict[str, Any]:
+    """A version 1 document (0.3.2) with the fields of version 2; ``data`` is not changed.
+
+    Only what the old document proves is filled in: the classification is computed from
+    the recorded model, OS and capabilities, and the access state from the recorded
+    reachability (0.3.2 did not keep *why* a device was not collected).
+    """
+    if int(data.get("schema_version") or 0) >= 2:
+        return data
+    from .classify import Evidence, classify
+
+    nodes = []
+    for old in data.get("nodes") or []:
+        n = dict(old)
+        collected = n.get("reachability") == "COLLECTED"
+        model = n.get("model")
+        c = classify(Evidence(model=model if collected else None,
+                              cdp_platform=None if collected else model, os=n.get("os"),
+                              capabilities=list(n.get("capabilities") or []),
+                              hostname=n.get("hostname")))
+        n.setdefault("category", c.category)
+        n.setdefault("classification_confidence", c.confidence)
+        n.setdefault("classification_source", c.source)
+        n.setdefault("classification_evidence", c.evidence)
+        n["family"] = c.family or n.get("family")
+        n["vendor"] = n.get("vendor") or c.vendor
+        n.setdefault("provenance", "SNAPSHOT" if n.get("in_inventory") else "DISCOVERED")
+        n.setdefault("access_status", "ACCESSIBLE" if collected else
+                     "CONNECTION_FAILED" if n.get("in_inventory") else "NOT_ATTEMPTED")
+        n.setdefault("collection_status", "PARTIAL" if collected else
+                     "FAILED" if n.get("in_inventory") else "NOT_COLLECTED")
+        n.setdefault("operational_status", "UP" if collected else
+                     "UNKNOWN" if n.get("in_inventory") else "SEEN")
+        n.setdefault("discovery_depth", 0 if n.get("in_inventory") else 1)
+        nodes.append(n)
+    return {**data, "schema_version": SCHEMA_VERSION, "nodes": nodes}
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 __all__ = ["LOGICAL_KINDS", "PHYSICAL_KINDS", "ROLES", "ROLE_TIER", "SCHEMA", "SCHEMA_VERSION",
-           "DeviceNode", "LinkEnd", "LinkStatus", "NetworkTopology", "TopologyLink", "now_iso"]
+           "DeviceNode", "LinkEnd", "LinkStatus", "NetworkTopology", "PROVENANCES",
+           "TopologyLink", "migrate", "now_iso"]

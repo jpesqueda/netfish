@@ -142,6 +142,27 @@ class Lab:
                        bundled=False, stp=None)
         return self
 
+    def neighbor(self, dev: str, ifn: str, name: str, *, platform: str | None = None,
+                 caps: list[str] | None = None, mgmt: str | None = None,
+                 port: str = "Port 1", description: str | None = None) -> Lab:
+        """A device only heard by ``dev``: over CDP, or LLDP when ``description`` is given."""
+        f = self.devices[dev]["features"]
+        self._port(dev, ifn, up=True, speed=1000, mode="access", native=1, allowed="", mtu=1500,
+                   ipv4=None, descr="", po=None, bundled=False, stp=None)
+        addrs = [mgmt] if mgmt else []
+        if platform is not None:
+            f["cdp"][str(len(f["cdp"]) + 1)] = {
+                "device_id": name, "management_addresses": addrs, "entry_addresses": addrs,
+                "platform": platform, "capabilities": caps or ["Host"], "local_interface": ifn,
+                "remote_interface": port}
+        else:
+            lldp = f.setdefault("lldp", {})
+            lldp[str(len(lldp) + 1)] = {
+                "system_name": name, "management_addresses": addrs, "port_id": port,
+                "system_description": description, "enabled_capabilities": caps or [],
+                "local_interface": ifn}
+        return self
+
     def inputs(self) -> list[DeviceInput]:
         out = []
         for name, d in self.devices.items():
@@ -192,6 +213,78 @@ def campus(n_access: int = 4, *, dist_pairs: int = 1, cores: int = 2, access_por
             lab.device(acc, "C9300-48P", site=site, stack=2)
             _dual_po(lab, acc, d1, d2, (a - 1) % per_pair + 1)
             lab.access_ports(acc, max(access_ports, 1))
+    return lab
+
+
+#: devices of :func:`enterprise` per category at scale 1 (500 devices)
+ENTERPRISE = {"switch": 100, "router": 10, "firewall": 5, "access-point": 150, "ip-phone": 200,
+              "wireless-controller": 5, "load-balancer": 5, "server": 15, "unknown": 10}
+
+
+def enterprise(scale: float = 1.0, *, wireless: int = 0, phones: int = 0) -> Lab:
+    """Synthetic campus with endpoints: 500 devices at ``scale`` 1 (see ENTERPRISE).
+
+    ``wireless`` / ``phones`` add that many access points and phones, to simulate a later
+    discovery. Only the switches are "collected"; the rest is what CDP/LLDP would tell.
+    """
+    want = {k: max(1, round(v * scale)) for k, v in ENTERPRISE.items()}
+    lab = Lab()
+    n_sw = max(want["switch"], 5)
+    n_dist = max(2, 2 * round(n_sw / 25))
+    core = ["CORE-01", "CORE-02"]
+    dist = [f"DIST-{i + 1:02d}" for i in range(n_dist)]
+    access = [f"ACC-{i + 1:03d}" for i in range(n_sw - 2 - n_dist)]
+    acc_models = ("C9300-48P", "C9300-24U", "WS-C2960X-48FPD-L", "C9200L-48P-4G")
+    for c in core:
+        lab.device(c, "C9500-48Y4C")
+    for d in dist:
+        lab.device(d, "C9407R")
+    lab.link(core[0], "HundredGigE1/0/49", core[1], "HundredGigE1/0/49", mode="routed",
+             speed=100000, ospf=True)
+    for i, d in enumerate(dist):
+        for j, c in enumerate(core):
+            lab.link(d, f"FortyGigabitEthernet1/1/{j + 1}", c,
+                     f"FortyGigabitEthernet1/0/{i + 1}", mode="routed", speed=40000, ospf=True)
+    for i, a in enumerate(access):
+        lab.device(a, acc_models[i % 4], os="ios" if i % 4 == 2 else "iosxe")
+        pair = 2 * (i % (n_dist // 2))
+        for j in (0, 1):
+            lab.link(a, f"TenGigabitEthernet1/1/{j + 1}", dist[pair + j],
+                     f"TenGigabitEthernet1/0/{i + 1}")
+    port: dict[str, int] = {}
+    count = 0
+
+    def attach(host: str, name: str, **kw: Any) -> None:
+        nonlocal count
+        count += 1
+        port[host] = port.get(host, 0) + 1
+        lab.neighbor(host, f"GigabitEthernet1/0/{port[host]}", name, mgmt=kw.pop("mgmt", None)
+                     or f"10.{20 + count // 62500}.{count // 250 % 250}.{count % 250 + 1}", **kw)
+
+    for i in range(want["router"]):
+        attach(core[i % 2], f"WAN-RTR-{i + 1:02d}", platform="cisco ISR4451-X/K9",
+               caps=["Router"], port="GigabitEthernet0/0/0")
+    for i in range(want["firewall"]):
+        attach(core[i % 2], f"FW-{i + 1:02d}", caps=["B", "R"], port="port1",
+               description="FortiGate-600E v7.2.5")
+    for i in range(want["wireless-controller"]):
+        attach(core[i % 2], f"WLC-{i + 1:02d}", platform="cisco C9800-40-K9",
+               caps=["Router", "Switch"], port="TenGigabitEthernet0/0/0")
+    for i in range(want["load-balancer"]):
+        attach(core[i % 2], f"LB-{i + 1:02d}", caps=["B"], port="1.1",
+               description="BIG-IP i5800 : Linux 3.10")
+    for i in range(want["server"]):
+        attach(dist[i % n_dist], f"SRV-{i + 1:02d}", caps=["S"], port="eno1",
+               description="Ubuntu 22.04.3 LTS Linux 5.15.0")
+    for i in range(want["unknown"]):
+        attach(access[i % len(access)], f"NODE-{i + 1:02d}", caps=["S"], port="eth0",
+               description="")
+    for i in range(want["access-point"] + wireless):
+        attach(access[i % len(access)], f"AP-{i + 1:03d}", platform="cisco C9120AXI-B",
+               caps=["Router", "Trans-Bridge"], port="GigabitEthernet0")
+    for i in range(want["ip-phone"] + phones):
+        attach(access[(i * 7) % len(access)], f"SEP00AA{i:08X}", caps=["Host", "Phone"],
+               platform=f"Cisco IP Phone {'8845' if i % 5 < 3 else '7841'}")
     return lab
 
 
@@ -317,4 +410,4 @@ def sized(n_devices: int, *, access_ports: int = 4) -> list[DeviceInput]:
     return campus(n_access, dist_pairs=pairs, access_ports=access_ports).inputs()
 
 
-__all__ = ["SCENARIOS", "Lab", "campus", "scenario", "sized"]
+__all__ = ["ENTERPRISE", "SCENARIOS", "Lab", "campus", "enterprise", "scenario", "sized"]
