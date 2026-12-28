@@ -113,6 +113,7 @@ def export(topo: NetworkTopology, formats: Iterable[str], outdir: str | Path,
            name: str = "topology", opts: DiagramOptions | None = None, *,
            redact: bool = False) -> dict[str, Path]:
     """Write every requested format to ``outdir/name.<ext>``; returns format -> path."""
+    check_name(name)
     opts = opts or DiagramOptions()
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
@@ -156,6 +157,13 @@ def export(topo: NetworkTopology, formats: Iterable[str], outdir: str | Path,
     return written
 
 
+def check_name(name: str) -> str:
+    """A plain file name: nothing is written outside the output folder."""
+    if not name.strip() or name in (".", "..") or any(c in name for c in '/\\:*?"<>|\0\n'):
+        raise ExportError(f"invalid output name {name!r}: give a file name without folders")
+    return name
+
+
 def export_workspace(ws: Workspace, formats: Iterable[str], outdir: str | Path,
                      name: str = "Network_Topology", opts: DiagramOptions | None = None, *,
                      scope: str = "visible", redact: bool = False, **selection: Any
@@ -166,6 +174,7 @@ def export_workspace(ws: Workspace, formats: Iterable[str], outdir: str | Path,
     ``include``, ``exclude``, ``include_excluded``). Each format is computed on its own,
     because devices can be excluded from single formats.
     """
+    check_name(name)
     opts = dataclasses.replace(opts or DiagramOptions(title=ws.data["title"]), all_devices=True)
     written: dict[str, Path] = {}
     topos: dict[str, NetworkTopology] = {}

@@ -433,7 +433,8 @@
         + 'patternType="solid"><fgColor rgb="FF1F4E79"/></patternFill></fill></fills><borders '
         + 'count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs '
         + 'count="2"><xf xfId="0"/><xf xfId="0" fontId="1" fillId="2" applyFont="1" '
-        + 'applyFill="1"/></cellXfs></styleSheet>'],
+        + 'applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" '
+        + 'builtinId="0"/></cellStyles></styleSheet>'],
       ...sheets.map((s, i) => [`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s[1], s[2])])]);
   }
 

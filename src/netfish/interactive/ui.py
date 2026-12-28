@@ -95,21 +95,24 @@ class UI:
         return self._input(prompt).strip()
 
     def menu(self, title: str, options: Sequence[tuple[str, str]], *, back: bool = True,
-             subtitle: str | None = None) -> str:
-        """Show a menu until a valid key is chosen. B raises Back, Q raises Quit."""
+             subtitle: str | None = None, q_returns: bool = False) -> str:
+        """Show a menu until a valid key is chosen. B raises Back, Q raises Quit.
+
+        ``q_returns``: Q goes back to the previous menu instead of leaving netfish.
+        """
         keys = {k.upper() for k, _ in options}
         while True:
             self.header(title, subtitle)
             for key, label in options:
                 self.line(f" [{key}] {label}")
             self.line()
-            if back:
+            if back and not q_returns:
                 self.line(" [B] Back")
-            self.line(" [Q] Quit")
+            self.line(" [Q] Return" if q_returns else " [Q] Quit")
             self.line()
             choice = self._read(" Select option: ").upper()
             if choice == "Q":
-                raise Quit
+                raise Back if q_returns else Quit
             if choice == "B" and back:
                 raise Back
             if choice in keys:

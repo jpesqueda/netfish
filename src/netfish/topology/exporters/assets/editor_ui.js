@@ -28,7 +28,7 @@
       else if (k in {value: 1, checked: 1, indeterminate: 1, disabled: 1, open: 1}) e[k] = v;
       else e.setAttribute(k, v === true ? '' : v);
     }
-    e.append(...kids.flat().filter(c => c !== null && c !== undefined && c !== false));
+    e.append(...kids.flat(9).filter(c => c !== null && c !== undefined && c !== false));
     return e;
   }
   function s(tag, attrs, parent, text) {
@@ -377,7 +377,7 @@
 
   // ------------------------------------------------------------------ page
   const btn = (text, title, onclick, cls) => h('button', {type: 'button', title, onclick,
-    class: cls, 'aria-label': title}, text);
+    class: cls, 'aria-label': /[a-z]/i.test(text) ? null : title}, text);
   function menu(text, title, items) { // a <details> drop-down
     const d = h('details', {class: 'menu'}, h('summary', {title, role: 'button'}, text));
     d.append(h('div', {class: 'drop'}, items.map(([t, fn, tip]) => btn(t, tip || t, () => {

@@ -233,11 +233,10 @@ def _selector(args: argparse.Namespace) -> Any:
         "select", "select_category", "select_family"))
     if names or cats or fams or getattr(args, "select_all", False):
         return picker.from_options(names, cats, fams, bool(getattr(args, "select_all", False)))
-    ask = getattr(args, "_ask", None)  # the interactive mode has its own input
-    if ask is None and not sys.stdin.isatty():
+    if not sys.stdin.isatty():
         raise TestbedError("--selective needs a terminal, or one of --select, "
                            "--select-category, --select-family, --select-all")
-    return lambda topo, dec: picker.pick(topo, dec, **({"ask": ask} if ask else {}))
+    return picker.pick
 
 
 def _seed_credentials(policy: Any) -> Any:
