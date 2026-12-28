@@ -105,6 +105,7 @@ function visible(){
   return {nodes:nodes,links:links};}
 function shape(g,n,fill,line,dash){var s=n.shape;var a={fill:fill,stroke:line};if(dash)a['stroke-dasharray']='5 3';
   if(s==='ellipse'||s==='cloud'){a.cx=W/2;a.cy=H/2;a.rx=W/2;a.ry=H/2;el('ellipse',a,g);}
+  else if(s==='diamond'){a.points=[[W/2,0],[W,H/2],[W/2,H],[0,H/2]].map(function(p){return p.join(',');}).join(' ');el('polygon',a,g);}
   else if(s==='hexagon'){a.points=[[18,0],[W-18,0],[W,H/2],[W-18,H],[18,H],[0,H/2]].map(function(p){return p.join(',');}).join(' ');el('polygon',a,g);}
   else{a.width=W;a.height=H;a.rx=s==='rect'?2:9;el('rect',a,g);}}
 function render(){

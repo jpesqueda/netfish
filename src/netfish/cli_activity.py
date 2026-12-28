@@ -519,6 +519,16 @@ def _run_validation(post_dir: Path, pre_dir: Path | None, rules: Any, expected: 
 
 
 def _password(args: argparse.Namespace) -> str | None:
+    """The password, asked once per run (a recursive discovery collects in rounds)."""
+    cache = getattr(args, "_password_cache", None)
+    if cache is None:
+        return _read_password(args)
+    if "password" not in cache:
+        cache["password"] = _read_password(args)
+    return cache["password"]  # type: ignore[no-any-return]
+
+
+def _read_password(args: argparse.Namespace) -> str | None:
     if args.password:
         print("warning: a password given with -p/--password is visible in shell history and "
               f"process lists; prefer the prompt or ${PASSWORD_ENV}", file=sys.stderr)
@@ -556,14 +566,18 @@ def _devices(args: argparse.Namespace, pre_platforms: dict[str, str] | None = No
             hosts = [h.strip() for item in args.host for h in item.split(",") if h.strip()]
             records = inventory.parse_txt("\n".join(hosts), "--host")
         records = inventory.validate(records, platform=args.platform, require_platform=False)
-        if not args.username:
+        connecting = not args.dry_run or getattr(args, "discover", False)
+        lookup = getattr(args, "_credentials_for", None)  # credential profiles (0.3.3)
+        own = {r.name: c for r in records if (c := lookup(r, connecting))} if lookup else {}
+        shared = any(r.name not in own for r in records)  # someone needs -u and the password
+        if shared and not args.username:
             raise TestbedError("-u/--username is required with an inventory file or --host")
         settings = _backend_settings(args)
-        password = None if args.dry_run and not getattr(args, "discover", False) \
-            else _password(args)
+        password = _password(args) if shared and connecting else None
         tb = inventory.build_testbed(records, username=args.username, password=password,
                                      enable_password=os.environ.get(ENABLE_ENV),
-                                     backend=args.backend, settings=settings)
+                                     backend=args.backend, settings=settings,
+                                     credentials=own)
     devices = [tb[n] for n in args.devices] if args.devices else list(tb)
     if not devices:
         raise TestbedError("no devices selected")

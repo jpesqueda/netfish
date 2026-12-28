@@ -35,6 +35,20 @@ jobs:
           # a snapshot without the health profile lacks CPU/memory data: exit 4, never 0
           set +e; netfish health --snapshot smoke/SMOKE/Pre_Checks; rc=$?; set -e; test "$rc" = 4
       - run: python -m build && python -m twine check dist/*
+  topology-editor:
+    # The offline HTML editor in the Chrome of the runner (the "test" job skips these).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev]" playwright
+      - run: python -m pytest tests/test_033_editor.py -v -rs
   genie-on-windows:
     # Prueba que los parsers de genie.libs.parser funcionan en Windows sin pyATS.
     runs-on: windows-latest

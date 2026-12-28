@@ -25,14 +25,13 @@ from typing import Any
 
 from ..models import NetworkTopology, TopologyLink
 from .common import (
-    TYPE_SHAPE,
-    TYPE_STYLE,
     DiagramOptions,
     clean_text,
     link_color,
     link_dashed,
     link_label,
     node_properties,
+    node_visual,
     short_interface,
 )
 from .html_assets import CSS, JS
@@ -67,7 +66,7 @@ def _data(topo: NetworkTopology, opts: DiagramOptions) -> dict[str, Any]:
     red = _redundancy_links(topo)
     nodes = []
     for n in sorted(topo.nodes.values(), key=lambda n: n.id):
-        fill, line = TYPE_STYLE.get(n.device_type, TYPE_STYLE["unknown"])
+        fill, line, shape = node_visual(n)
         model = n.model or ""
         if n.stack_members and len(n.stack_members) > 1:
             model = f"{model} (stack x{len(n.stack_members)})"
@@ -83,8 +82,9 @@ def _data(topo: NetworkTopology, opts: DiagramOptions) -> dict[str, Any]:
                       "model": _s(model, 60), "type": n.device_type, "role": n.role,
                       "site": _s(n.site), "group": _s(n.group), "vendor": _s(n.vendor),
                       "family": _s(n.family), "verified": n.verified, "reach": n.reachability,
-                      "conf": n.confidence, "inv": n.in_inventory, "fill": fill, "line": line,
-                      "shape": TYPE_SHAPE.get(n.device_type, "rounded"), "props": props,
+                      "conf": n.confidence, "inv": n.in_inventory or n.manual or opts.all_devices,
+                      "fill": fill, "line": line,
+                      "shape": shape, "props": props,
                       "evidence": [_s(e) for e in n.role_evidence], "ifs": ifs,
                       "search": _s(search, 1000)})
     links = []
@@ -107,8 +107,8 @@ def _data(topo: NetworkTopology, opts: DiagramOptions) -> dict[str, Any]:
             "nodes": nodes, "links": links}
 
 
-def _json_for_script(data: Any) -> str:
-    text = json.dumps(data, ensure_ascii=False, sort_keys=True, default=str)
+def _json_for_script(data: Any, sort: bool = True) -> str:
+    text = json.dumps(data, ensure_ascii=False, sort_keys=sort, default=str)
     return (text.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
             .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
 

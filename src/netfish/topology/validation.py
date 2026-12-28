@@ -614,6 +614,9 @@ class CrossDeviceValidator:
                       "risk_status": self.rules.risk_status},
         }
         self.topo.assurance = result
+        from .states import apply_validation
+
+        apply_validation(self.topo)
         return result
 
 

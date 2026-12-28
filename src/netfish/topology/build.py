@@ -31,7 +31,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ..normalize import interface_name, oper_state, speed_mbps
+from .classify import OS_VENDOR as VENDORS
+from .classify import Classification, Evidence, classify, match_rule
 from .models import DeviceNode, LinkEnd, LinkStatus, NetworkTopology, TopologyLink, now_iso
+from .states import AccessStatus, access_from_capture
 
 if TYPE_CHECKING:
     from ..snapshot import Snapshot
@@ -41,10 +44,6 @@ TOPOLOGY_FEATURES = ("platform", "inventory", "stack", "interface", "interface_d
                      "interface_status", "interface_counters", "switchport", "trunk", "vlan",
                      "cdp", "lldp", "etherchannel", "stp", "ospf", "bgp", "eigrp", "hsrp",
                      "vrrp")
-
-VENDORS = {"ios": "Cisco", "iosxe": "Cisco", "iosxr": "Cisco", "nxos": "Cisco",
-           "asa": "Cisco", "ftd": "Cisco", "eos": "Arista", "junos": "Juniper",
-           "bigip": "F5", "f5": "F5", "panos": "Palo Alto Networks", "fortios": "Fortinet"}
 
 
 @dataclass
@@ -58,6 +57,10 @@ class DeviceInput:
     collected: bool = True
     error: str | None = None
     site: str | None = None
+    #: 0.3.3: capture status of the connection (``CaptureStatus`` value), when known
+    connect_status: str | None = None
+    #: COMPLETE | PARTIAL | FAILED | NOT_COLLECTED, when known
+    collection_status: str | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -109,50 +112,31 @@ def _int(value: Any) -> int | None:
 
 
 def device_family(model: str | None) -> str | None:
-    if not model:
-        return None
-    m = str(model).upper()
-    for pat, fam in ((r"^C9(\d)\d\d", "Catalyst 9{0}00"), (r"^WS-C(\d{4})", "Catalyst {0}"),
-                     (r"^N(\d)K", "Nexus {0}000"), (r"^NEXUS\s*(\d)", "Nexus {0}000"),
-                     (r"^ISR(\d)", "ISR {0}000"), (r"^C8(\d)\d\d", "Catalyst 8{0}00"),
-                     (r"^ASR(\d+)", "ASR {0}"), (r"^DCS-(\d{4})", "Arista {0}"),
-                     (r"^C(9800)", "Catalyst {0} WLC"), (r"^FPR-?(\d)", "Firepower {0}000"),
-                     (r"^ASA(\d{4})", "ASA {0}")):
-        mm = re.match(pat, m)
-        if mm:
-            return fam.format(*mm.groups())
-    return None
+    hit = match_rule(model)
+    return hit[1] if hit else None
+
+
+#: category -> ``device_type`` (the drawing / graph type kept from 0.3.2)
+_TYPE_OF = {"ip-phone": "phone", "sd-wan-edge": "router", "wan-appliance": "router",
+            "security-appliance": "firewall", "internet": "cloud", "wan": "cloud",
+            "isp": "cloud"}
+_ROUTER_CAPS = {"router", "r"}
+
+
+def device_type_for(category: str, caps: Iterable[str] = (), routed: bool = False) -> str:
+    if category == "switch":
+        return "l3-switch" if routed or {str(c).lower() for c in caps} & _ROUTER_CAPS \
+            else "switch"
+    return _TYPE_OF.get(category, category or "unknown")
 
 
 def classify_platform(platform: str | None, caps: Iterable[str] = (), os_name: str | None = None
                       ) -> str:
     """Device type from a model/platform string, neighbor capabilities and OS."""
-    p = (platform or "").upper()
-    c = {str(x).lower() for x in caps}
-    if re.search(r"AIR-?(CAP|AP|LAP)|C91\d\dAX|CW91\d\d|\bAP\d|ACCESS POINT", p) or \
-            "trans-bridge" in c or "w" in c:
-        return "access-point"
-    if re.search(r"C9800|AIR-CT|WLC", p):
-        return "wireless-controller"
-    if re.search(r"ASA|FPR|FIREPOWER|PA-\d|FORTIGATE|SRX", p) or os_name in ("asa", "ftd",
-                                                                           "panos", "fortios"):
-        return "firewall"
-    if re.search(r"BIG-?IP|F5", p) or os_name in ("bigip", "f5"):
-        return "load-balancer"
-    if "phone" in c or "t" in c or re.search(r"IP PHONE|CP-\d", p):
-        return "phone"
-    if re.search(r"ISR|ASR|CSR|C8\d\d\d|C11\d\d|MX\d", p) or os_name == "iosxr":
-        return "router"
-    if re.search(r"C9[2-6]\d\d|WS-C|N\dK|NEXUS|DCS-|EX\d|QFX|C3[6-8]\d\d", p) or \
-            os_name in ("nxos", "eos"):
-        return "switch"
-    if "switch" in c or "b" in c:
-        return "l3-switch" if ("router" in c or "r" in c) else "switch"
-    if "router" in c or "r" in c:
-        return "router"
-    if "host" in c or "s" in c or re.search(r"LINUX|VMWARE|WINDOWS|SERVER", p):
-        return "server"
-    return "unknown"
+    caps = list(caps)
+    c = classify(Evidence(cdp_platform=platform, capabilities=caps, os=os_name))
+    known = match_rule(platform)
+    return device_type_for(c.category, () if known and known[0].category else caps)
 
 
 _BUNDLE = {"P": "bundled", "s": "suspended", "H": "hot-standby", "D": "down",
@@ -284,25 +268,38 @@ def _node_from_input(dev: DeviceInput) -> DeviceNode:
              for k, v in sorted(((f.get("stack") or {}).get("members") or {}).items())]
     routed = any(v.get("ipv4") and not str(k).lower().startswith(("loopback", "mgmt"))
                  and "GigabitEthernet0/0" not in k for k, v in ifs.items())
-    dtype = classify_platform(model, (), os_name)
-    if dtype == "switch" and (routed or any(f.get(x) for x in ("ospf", "bgp", "eigrp"))):
-        dtype = "l3-switch"
+    cls = classify(Evidence(model=model, os=os_name, hostname=str(hostname)))
+    dtype = device_type_for(cls.category, (),
+                            routed or any(f.get(x) for x in ("ospf", "bgp", "eigrp")))
+    if dev.collected:
+        access = AccessStatus.ACCESSIBLE
+    elif dev.connect_status is None and dev.error is None:
+        access = AccessStatus.NOT_ATTEMPTED
+    else:
+        access = access_from_capture(dev.connect_status, dev.error)
+    collection = dev.collection_status or ("COMPLETE" if dev.collected and plat else
+                                           "PARTIAL" if dev.collected else "FAILED")
     vlans = sorted(v for v in (_int(k) for k in (f.get("vlan") or {})) if v is not None
                    and not 1002 <= v <= 1005)
     evidence = [f"{dev.name}:{k}" for k in sorted(f) if f.get(k) is not None]
     return DeviceNode(
         id=dev.name, hostname=str(hostname), management_ip=_ip_only(ident.get("management_ip")),
-        vendor=VENDORS.get(os_name or ""), os=os_name,
+        vendor=VENDORS.get(os_name or "") or cls.vendor, os=os_name,
         os_version=plat.get("version") or ident.get("version"), model=model,
-        serial=plat.get("serial") or ident.get("serial"), family=device_family(model),
+        serial=plat.get("serial") or ident.get("serial"), family=cls.family,
         device_type=dtype, site=dev.site,
         stack_members=stack,
         confidence="HIGH" if dev.collected and plat else "MEDIUM" if dev.collected else "LOW",
         identity_status="VERIFIED" if dev.collected and (plat.get("serial") or model)
-        else "UNVERIFIED",
+        else "PARTIALLY_VERIFIED" if dev.collected and plat else "UNVERIFIED",
         reachability="COLLECTED" if dev.collected else "NOT_COLLECTED", in_inventory=True,
         addresses=addrs, aliases=sorted({str(hostname), dev.name} - {dev.name}),
-        interfaces=ifs, vlans=vlans, evidence=evidence)
+        interfaces=ifs, vlans=vlans, evidence=evidence, category=cls.category,
+        classification_confidence=cls.confidence, classification_source=cls.source,
+        classification_evidence=cls.evidence, access_status=access.value,
+        access_reason=dev.error, collection_status=collection,
+        operational_status="UP" if dev.collected else "UNKNOWN", provenance="COLLECTED",
+        discovery_depth=0)
 
 
 # --------------------------------------------------------------------------- #
@@ -318,12 +315,29 @@ class _Obs:
     advertised: dict[str, Any]
 
 
+#: factory-default hostnames: two devices called "Switch" are not the same device
+_GENERIC_HOSTS = {"switch", "router", "ap", "phone", "localhost", "firewall", "host"}
+_CDP_SERIAL = re.compile(r"\(([A-Z0-9]{8,})\)\s*$")
+
+
+def mac_key(value: Any) -> str | None:
+    """12 hex digits of a MAC address (any notation, or inside ``SEP<mac>``)."""
+    text = str(value or "").strip()
+    m = re.fullmatch(r"SEP([0-9A-Fa-f]{12})", text.split(".")[0])
+    digits = m.group(1) if m else re.sub(r"[.:-]", "", text)
+    return digits.lower() if re.fullmatch(r"[0-9A-Fa-f]{12}", digits) else None
+
+
 class TopologyBuilder:
     def __init__(self, devices: Iterable[DeviceInput]) -> None:
         self.inputs = {d.name: d for d in devices}
         self.topo = NetworkTopology(collected_at=now_iso())
         self._by_host: dict[str, str] = {}
         self._by_addr: dict[str, str] = {}
+        self._by_mac: dict[str, str] = {}
+        #: (hostname key, address or platform) -> node of a homonymous device
+        self._homonyms: dict[tuple[str, str], str] = {}
+        self._cls: dict[str, Evidence] = {}
 
     # -- nodes ------------------------------------------------------------- #
     def _index(self, node: DeviceNode) -> None:
@@ -334,59 +348,127 @@ class TopologyBuilder:
         for a in node.addresses:
             self._by_addr.setdefault(a, node.id)
 
+    def _conflict(self, kind: str, devices: list[str], message: str, **details: Any) -> None:
+        self.topo.warnings.append(message)
+        self.topo.identity_conflicts.append({"kind": kind, "devices": devices,
+                                             "message": message, **details})
+
+    def _contradicts(self, node: DeviceNode, key: str, addrs: list[str],
+                     platform: str | None) -> str | None:
+        """Why the neighbor cannot be ``node`` although the hostname is the same."""
+        disjoint = bool(addrs and node.addresses and not set(addrs) & set(node.addresses))
+        if node.in_inventory and node.verified:
+            return "the addresses differ" if disjoint else None
+        known = self._cls.get(node.id)
+        a, b = match_rule(platform), match_rule(known.cdp_platform if known else None)
+        if a and b and a[0].category and b[0].category and (a[0].category, a[1]) != (
+                b[0].category, b[1]):
+            return "the platforms differ"
+        return "a factory-default hostname at another address" \
+            if disjoint and key in _GENERIC_HOSTS else None
+
     def _discovered(self, name: str, addrs: list[str], platform: str | None,
-                    caps: list[str], reporter: str, protocol: str, version: str | None
-                    ) -> str:
+                    caps: list[str], reporter: str, protocol: str, version: str | None,
+                    *, description: str | None = None, chassis: str | None = None) -> str:
+        """Node of a neighbor: an existing one with matching evidence, or a new one."""
         key = host_key(name) or name
+        mac = mac_key(chassis) or mac_key(display_name(name))
         node_id = self._by_host.get(key)
+        if node_id is None and mac is not None:
+            node_id = self._by_mac.get(mac)  # e.g. CDP "SEP<mac>" and LLDP chassis <mac>
         if node_id is not None:
             node = self.topo.nodes[node_id]
-            if node.in_inventory and node.verified and addrs and node.addresses and \
-                    not set(addrs) & set(node.addresses):
-                alt = f"{display_name(name)} ({addrs[0]})"
-                self.topo.warnings.append(
-                    f"{reporter} ({protocol}) reports neighbor {name!r} with address(es) "
-                    f"{', '.join(addrs)}, which device {node_id} does not have: kept as a "
-                    f"separate unverified node {alt!r} (same hostname is not proof of the same "
-                    "device)")
-                key, node_id = host_key(alt) or alt, None
-                name = alt
-            else:
-                if not node.verified:  # discovered, or in the inventory but not collected
-                    for a in addrs:
-                        if a not in node.addresses:
-                            node.addresses.append(a)
-                    node.capabilities = sorted(set(node.capabilities) | set(caps))
-                    node.evidence.append(f"{reporter}:{protocol}")
-                    if platform and not node.model:
-                        node.model = platform.replace("cisco ", "") or None
-                        node.family = device_family(node.model)
-                    if node.device_type == "unknown":
-                        node.device_type = classify_platform(platform, caps)
-                return node_id
+            tag = addrs[0] if addrs else platform or reporter
+            other = self._homonyms.get((key, tag))
+            why = None if other else self._contradicts(node, key, addrs, platform)
+            if other is not None:
+                node_id, node = other, self.topo.nodes[other]
+            elif why:
+                alt = f"{display_name(name)} ({tag})"
+                self._conflict(
+                    "hostname", [node_id, alt],
+                    f"{reporter} ({protocol}) reports neighbor {name!r}"
+                    + (f" with address(es) {', '.join(addrs)}" if addrs else "")
+                    + (f", which device {node_id} does not have" if why == "the addresses differ"
+                       else f" but {why} from {node_id}")
+                    + f": kept as a separate unverified node {alt!r} (same hostname is not "
+                      "proof of the same device)")
+                nid = self._new_node(alt, addrs, platform, caps, reporter, protocol, version,
+                                     description, chassis, hostname=display_name(name))
+                self._homonyms[(key, tag)] = nid
+                return nid
+            if not node.verified:  # discovered, or in the inventory but not collected
+                self._enrich(node, addrs, platform, caps, reporter, protocol, description,
+                             chassis)
+            elif chassis and not node.chassis_id:
+                node.chassis_id = chassis
+            return node_id
         owner = next((self._by_addr[a] for a in addrs if a in self._by_addr), None)
         if owner is not None and owner in self.inputs:
-            self.topo.warnings.append(
+            self._conflict(
+                "address", [owner, display_name(name)],
                 f"{reporter} ({protocol}) reports neighbor {name!r} at {', '.join(addrs)}, an "
                 f"address of {owner}, but with another hostname: not merged")
-        nid = display_name(name)
+        nid = self._new_node(display_name(name), addrs, platform, caps, reporter, protocol,
+                             version, description, chassis)
+        if m := _CDP_SERIAL.search(str(name)):  # NX-OS: "LEAF1(FDO2134ABCD)"
+            self.topo.nodes[nid].serial = m.group(1)
+        self._by_host[key] = nid
+        if mac:
+            self._by_mac.setdefault(mac, nid)
+        return nid
+
+    def _new_node(self, nid: str, addrs: list[str], platform: str | None, caps: list[str],
+                  reporter: str, protocol: str, version: str | None, description: str | None,
+                  chassis: str | None, hostname: str | None = None) -> str:
         while nid in self.topo.nodes:
             nid += "'"
-        dtype = classify_platform(platform, caps)
-        node = DeviceNode(id=nid, hostname=display_name(name),
-                          management_ip=addrs[0] if addrs else None,
-                          vendor="Cisco" if platform and "cisco" in platform.lower() else None,
-                          os_version=version, model=(platform or "").replace("cisco ", "")
-                          or None, device_type=dtype, confidence="LOW",
-                          identity_status="UNVERIFIED", reachability="DISCOVERED",
-                          capabilities=sorted(set(caps)), addresses=list(addrs),
-                          evidence=[f"{reporter}:{protocol}"])
-        node.family = device_family(node.model)
+        node = DeviceNode(id=nid, hostname=hostname or nid.rstrip("'"),
+                          management_ip=addrs[0] if addrs else None, os_version=version,
+                          confidence="LOW", identity_status="UNVERIFIED",
+                          reachability="DISCOVERED", operational_status="SEEN",
+                          access_status=(AccessStatus.NOT_ATTEMPTED if addrs else
+                                         AccessStatus.NO_MANAGEMENT_IP).value)
         self.topo.nodes[nid] = node
-        self._by_host[key] = nid
-        for a in addrs:
-            self._by_addr.setdefault(a, nid)
+        self._enrich(node, addrs, platform, caps, reporter, protocol, description, chassis)
         return nid
+
+    def _enrich(self, node: DeviceNode, addrs: list[str], platform: str | None,
+                caps: list[str], reporter: str, protocol: str, description: str | None,
+                chassis: str | None) -> None:
+        """Add what one more neighbor report says about a device that was not collected."""
+        for a in addrs:
+            if a not in node.addresses:
+                node.addresses.append(a)
+            self._by_addr.setdefault(a, node.id)
+        if addrs and not node.management_ip:
+            node.management_ip = addrs[0]
+            if node.access_status == AccessStatus.NO_MANAGEMENT_IP.value:
+                node.access_status = AccessStatus.NOT_ATTEMPTED.value
+        if protocol in ("cdp", "lldp"):
+            node.operational_status = "SEEN"
+        node.capabilities = sorted(set(node.capabilities) | set(caps))
+        ref = f"{reporter}:{protocol}"
+        if ref not in node.evidence:
+            node.evidence.append(ref)
+        node.chassis_id = node.chassis_id or chassis
+        ev = self._cls.setdefault(node.id, Evidence(hostname=node.hostname, model=node.model,
+                                                    os=node.os))
+        ev.cdp_platform = ev.cdp_platform or platform
+        ev.lldp_description = ev.lldp_description or description
+        ev.capabilities = list(node.capabilities)
+        self._classify(node, classify(ev))
+
+    @staticmethod
+    def _classify(node: DeviceNode, c: Classification) -> None:
+        node.model = node.model or c.model
+        node.family = c.family or node.family
+        node.vendor = node.vendor or c.vendor
+        node.category = c.category
+        node.device_type = device_type_for(c.category, node.capabilities)
+        node.classification_confidence = c.confidence
+        node.classification_source = c.source
+        node.classification_evidence = list(c.evidence)
 
     # -- observations ------------------------------------------------------ #
     def _observations(self) -> list[_Obs]:
@@ -417,8 +499,9 @@ class TopologyBuilder:
                                      or []) if a]
                 caps = [str(c).lower() for c in (entry.get("enabled_capabilities")
                                                  or entry.get("system_capabilities") or [])]
-                remote = self._discovered(str(rname), addrs, entry.get("system_description"),
-                                          caps, name, "lldp", None)
+                remote = self._discovered(str(rname), addrs, None, caps, name, "lldp", None,
+                                          description=entry.get("system_description"),
+                                          chassis=entry.get("chassis_id"))
                 port = entry.get("port_id")
                 if port and re.fullmatch(r"[0-9a-fA-F.:-]{12,17}", str(port)):
                     port = entry.get("port_description") or port  # MAC as port id
@@ -581,7 +664,28 @@ class TopologyBuilder:
             self.topo.redundancy_groups[group]["members"].extend(m.id for m in members)
 
     # -- logical adjacencies ---------------------------------------------- #
-    def _peer(self, address: Any, reporter: str, kind: str) -> str | None:
+    def _across(self, reporter: str, interface: str | None, address: str) -> str | None:
+        """The neighbor at the other end of a point-to-point link (0.3.3).
+
+        A routing peer in the /30, /31 or /127 of an interface whose only CDP/LLDP
+        neighbor is X can only be X: no second node is created for its address.
+        """
+        if not interface:
+            return None
+        ip4 = (self.topo.nodes[reporter].interfaces.get(interface) or {}).get("ipv4")
+        try:
+            net = ipaddress.ip_interface(str(ip4)).network
+            if net.num_addresses > 4 or ipaddress.ip_address(address) not in net:
+                return None
+        except ValueError:
+            return None
+        near = {o.device for lk in self.topo.physical_links()
+                if (e := lk.end_of(reporter)) is not None and e.interface == interface
+                and (o := lk.other(reporter)) is not None}
+        return next(iter(near)) if len(near) == 1 else None
+
+    def _peer(self, address: Any, reporter: str, kind: str, interface: str | None = None
+              ) -> str | None:
         ip = _ip_only(address)
         if ip is None:
             return None
@@ -590,6 +694,13 @@ class TopologyBuilder:
             return owner
         if owner == reporter:
             return None
+        across = self._across(reporter, interface, ip)
+        if across is not None:
+            node = self.topo.nodes[across]
+            if ip not in node.addresses:
+                node.addresses.append(ip)
+            self._by_addr[ip] = across
+            return across
         return self._discovered(ip, [ip], None, [], reporter, kind, None)
 
     def _logical(self) -> None:
@@ -608,7 +719,7 @@ class TopologyBuilder:
             for vrf, v in (f.get("ospf") or {}).items():
                 for ifn, idata in ((v or {}).get("interfaces") or {}).items():
                     for rid, n in (idata.get("neighbors") or {}).items():
-                        peer = self._peer(n.get("address") or rid, name, "ospf")
+                        peer = self._peer(n.get("address") or rid, name, "ospf", iface(ifn))
                         add("ospf", name, peer, str(vrf), {"interface": iface(ifn),
                                                            "state": n.get("state"),
                                                            "router_id": rid})
@@ -619,7 +730,8 @@ class TopologyBuilder:
                          "address": ip, "local_as": (f.get("bgp") or {}).get("local_as")})
             for asn, v in (f.get("eigrp") or {}).items():
                 for ip, n in ((v or {}).get("neighbors") or {}).items():
-                    add("eigrp", name, self._peer(ip, name, "eigrp"), str(asn),
+                    add("eigrp", name, self._peer(ip, name, "eigrp",
+                                                  iface(n.get("interface"))), str(asn),
                         {"interface": iface(n.get("interface")), "address": ip})
             for key, h in (f.get("hsrp") or {}).items():
                 other = h.get("standby") if str(h.get("active")) == "local" else h.get("active")
@@ -657,6 +769,23 @@ class TopologyBuilder:
                 link.notes.append(f"reported by {only} only ({other}: {why})")
             self.topo.links.append(link)
 
+    def _depths(self) -> None:
+        """Hops from the inventory devices over the observed links."""
+        nb: dict[str, set[str]] = {n: set() for n in self.topo.nodes}
+        for lk in self.topo.links:
+            a, b = lk.devices
+            nb[a].add(b)
+            nb[b].add(a)
+        level = dict.fromkeys((n.id for n in self.topo.nodes.values() if n.in_inventory), 0)
+        queue = list(level)
+        for n in queue:  # grows while it is read
+            for m in sorted(nb[n]):
+                if m not in level:
+                    level[m] = level[n] + 1
+                    queue.append(m)
+        for node in self.topo.nodes.values():
+            node.discovery_depth = level.get(node.id)
+
     # -- main -------------------------------------------------------------- #
     def build(self) -> NetworkTopology:
         serials: dict[str, str] = {}
@@ -666,7 +795,8 @@ class TopologyBuilder:
             self._index(node)
             if node.serial and node.verified:
                 if node.serial in serials:
-                    self.topo.warnings.append(
+                    self._conflict(
+                        "serial", [serials[node.serial], name],
                         f"{name} and {serials[node.serial]} report the same serial "
                         f"{node.serial}: the inventory may list one device twice (not merged)")
                 serials.setdefault(node.serial, name)
@@ -677,8 +807,24 @@ class TopologyBuilder:
         self._physical(obs)
         self._port_channels()
         self._logical()
+        self._depths()
+        for node in self.topo.nodes.values():
+            node.last_seen = self.topo.collected_at
         self.topo.source.setdefault("devices", sorted(self.inputs))
         return self.topo
+
+
+def _collection_status(rec: Any) -> str:
+    """COMPLETE when every item the platform supports was collected."""
+    if not rec.connected:
+        return "FAILED"
+    items = [str(getattr(x.status, "value", x.status))
+             for x in (*rec.features.values(), *rec.commands.values())]
+    if not items:
+        return "PARTIAL"
+    gaps = [s for s in items if s not in ("SUCCESS", "UNSUPPORTED", "COMMAND_NOT_SUPPORTED",
+                                          "MISSING_DATA", "EMPTY_OUTPUT")]
+    return "PARTIAL" if gaps or "SUCCESS" not in items else "COMPLETE"
 
 
 def inputs_from_snapshot(snap: Snapshot, sites: Mapping[str, str] | None = None
@@ -688,7 +834,9 @@ def inputs_from_snapshot(snap: Snapshot, sites: Mapping[str, str] | None = None
         out.append(DeviceInput(
             name=name, os=rec.os, identity=dict((snap.identities or {}).get(name) or {}),
             features=dict(snap.features.get(name) or {}), collected=bool(rec.connected),
-            error=rec.error, site=(sites or {}).get(name)))
+            error=rec.error, site=(sites or {}).get(name),
+            connect_status=getattr(rec.connect_status, "value", rec.connect_status),
+            collection_status=_collection_status(rec)))
     return out
 
 
@@ -707,9 +855,23 @@ def build_topology(devices: Iterable[DeviceInput] | Snapshot, *,
                             "snapshot_taken_at": meta.get("taken_at"),
                             "change_id": devices.change_id, "label": devices.label})
         topo.collected_at = meta.get("taken_at") or topo.collected_at
+    if (overrides or {}).get("classification"):
+        apply_classification(topo, (overrides or {})["classification"])
     apply_roles(topo, overrides or {})
     return topo
 
 
+def apply_classification(topo: NetworkTopology, manual: Mapping[str, Mapping[str, str]]) -> None:
+    """The user's ``devices:`` of a classification file: it wins over every rule."""
+    for node in topo.nodes.values():
+        values = manual.get(node.id) or manual.get(node.hostname)
+        for key, value in (values or {}).items():
+            setattr(node, "os" if key == "platform" else key, value)
+        if values:
+            node.classification_source, node.classification_confidence = "manual", "HIGH"
+            node.device_type = device_type_for(node.category, node.capabilities)
+
+
 __all__ = ["TOPOLOGY_FEATURES", "DeviceInput", "TopologyBuilder", "build_topology",
-           "classify_platform", "device_family", "host_key", "iface", "inputs_from_snapshot"]
+           "classify_platform", "device_family", "device_type_for", "host_key", "iface",
+           "inputs_from_snapshot", "mac_key"]

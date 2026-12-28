@@ -1,6 +1,6 @@
 # Roadmap
 
-What is planned and **not** available yet (updated for 0.3.2). Interfaces for some of it exist so that
+What is planned and **not** available yet (updated for 0.3.3). Interfaces for some of it exist so that
 code can be written against them; they are marked as contracts.
 
 ## Done in 0.3.1
@@ -47,6 +47,17 @@ cross-device assurance (links, L2, L3, EtherChannel/LACP, redundancy, possible s
 points of failure): see docs/topology-discovery.md, docs/network-diagrams.md and
 docs/cross-device-assurance.md. Pending for these: tests on real devices, opening the
 VSDX in Microsoft Visio and the Draw.io file in draw.io (docs/real-device-testing.md).
+
+## Done in 0.3.3
+
+Hybrid discovery (seed-only, selective, recursive, offline), device classification,
+independent states, credential profiles, topology workspace with incremental updates,
+offline HTML editor, bulk management, new Excel workbook. Pending for these:
+
+- opening the files in Microsoft Visio and draw.io, and the editor in Edge and Firefox on
+  Windows; tests on real devices ([test-report-0.3.3.md](test-report-0.3.3.md));
+- a vault integration (only the extension point exists);
+- multi-page Visio / Draw.io export from the page itself (today: from the CLI).
 
 ## 0.4.0: topology compare, deeper cross-device checks, drift
 

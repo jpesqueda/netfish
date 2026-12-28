@@ -111,7 +111,9 @@ jobs:
             on {print}
           ' CHANGELOG.md > notes.md || true
           if [ -s notes.md ]; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
+          # Título: el de la sección ("**Netfish vX — Nombre.**"), o "Netfish X".
+          title=$(sed -n 's/^\*\*\(Netfish v[^*]*[^.*]\)\.\{0,1\}\*\*.*/\1/p' notes.md | head -1)
           gh release create "v$VERSION" dist/* \
             --target "$GITHUB_SHA" \
-            --title "Netfish $VERSION" \
+            --title "${title:-Netfish $VERSION}" \
             "${notes[@]}"

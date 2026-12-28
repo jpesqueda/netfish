@@ -21,7 +21,7 @@ import csv
 import io
 import ipaddress
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -137,6 +137,8 @@ def parse_csv(text: str, source: str = "<csv>") -> list[InventoryRecord]:
         addr = (row.get(addr_col) or "").strip() if addr_col else ""
         if not name and not addr:
             continue
+        if not addr and "access" in cols:
+            continue  # a netfish discovery inventory: this device has no known address
         port_text = (row.get(port_col) or "").strip() if port_col else ""
         if port_text and not port_text.isdigit():
             raise TestbedError(f"{where}: invalid port {port_text!r}")
@@ -194,10 +196,43 @@ def validate(records: Iterable[InventoryRecord], *, platform: str | None = None,
     return out
 
 
+def _excel_as_csv(path: Path) -> str:
+    """The inventory sheet of a workbook ("Device Inventory", else the first one)."""
+    try:
+        from openpyxl import load_workbook
+    except ImportError as exc:
+        raise TestbedError(f"{path}: reading Excel inventories needs openpyxl "
+                           "(pip install netfish[excel])") from exc
+    try:
+        book = load_workbook(path, read_only=True, data_only=True)
+    except Exception as exc:  # openpyxl raises many types for a damaged file
+        raise TestbedError(f"{path}: cannot read the workbook: {exc}") from exc
+    try:
+        sheet = book["Device Inventory"] if "Device Inventory" in book.sheetnames else \
+            book.worksheets[0]
+        rows = [["" if c is None else str(c).strip() for c in row]
+                for row in sheet.iter_rows(values_only=True)]
+    finally:
+        book.close()
+    known = {*_ADDR_COLUMNS, *_NAME_COLUMNS}
+    for i, row in enumerate(rows[:20]):  # the table may start below a title
+        header = [c.lower().replace(" ", "_") for c in row]
+        if known & set(header):
+            buf = io.StringIO()
+            writer = csv.writer(buf, lineterminator="\n")
+            writer.writerow(header)
+            writer.writerows(rows[i + 1:])
+            return buf.getvalue()
+    raise TestbedError(f"{path}: no header row with an 'ip' or 'hostname' column in the first "
+                       f"20 rows of {sheet.title!r}")
+
+
 def read_records(path: str | Path) -> list[InventoryRecord]:
     p = Path(path)
     if not p.is_file():
         raise TestbedError(f"inventory file not found: {p}")
+    if p.suffix.lower() in (".xlsx", ".xlsm"):
+        return parse_csv(_excel_as_csv(p), p.name)
     text = p.read_text(encoding="utf-8-sig")
     if p.suffix.lower() == ".csv":
         return parse_csv(text, p.name)
@@ -213,8 +248,12 @@ def build_testbed(
     backend: str = "netmiko",
     settings: dict[str, Any] | None = None,
     name: str = "inventory",
+    credentials: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> Testbed:
     """Turn validated records into an in-memory testbed.
+
+    ``credentials``: per-device credentials (device name -> username / password /
+    enable_password); the other devices use ``username`` and ``password``.
 
     Secrets are wrapped in :class:`~pydantic.SecretStr`; they are never written
     to disk by netfish.
@@ -234,6 +273,9 @@ def build_testbed(
             conn["port"] = rec.port
         # never assume a platform: undiscovered devices are "unknown" until resolved
         devices[rec.name] = {"os": rec.platform or "unknown", "connections": {"cli": conn}}
+        own = {k: v for k, v in ((credentials or {}).get(rec.name) or {}).items() if v}
+        if own:
+            devices[rec.name]["credentials"] = {"default": own}
     return load_testbed({"testbed": {"name": name, "credentials": {"default": cred}},
                          "devices": devices})
 

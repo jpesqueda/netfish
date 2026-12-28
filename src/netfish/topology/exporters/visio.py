@@ -37,8 +37,6 @@ from ..models import DeviceNode, NetworkTopology, TopologyLink, now_iso
 from .common import (
     NODE_H,
     NODE_W,
-    TYPE_SHAPE,
-    TYPE_STYLE,
     DiagramOptions,
     Page,
     clean_text,
@@ -49,6 +47,7 @@ from .common import (
     link_properties,
     node_label,
     node_properties,
+    node_visual,
     page_content,
     page_plan,
     safe_attr_name,
@@ -132,7 +131,9 @@ def _geometry(kind: str) -> str:
                 + cell("A", W_IN, "Width*1") + cell("B", H_IN / 2, "Height*0.5")
                 + cell("C", W_IN / 2, "Width*0.5") + cell("D", H_IN, "Height*1")
                 + "</Row></Section>")
-    if kind == "hexagon":
+    if kind == "diamond":
+        pts = [(0.5, 0), (1, 0.5), (0.5, 1), (0, 0.5), (0.5, 0)]
+    elif kind == "hexagon":
         pts = [(0.12, 0), (0.88, 0), (1, 0.5), (0.88, 1), (0.12, 1), (0, 0.5), (0.12, 0)]
     else:
         pts = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]
@@ -170,7 +171,8 @@ def _char(size_pt: float, bold: bool = False, color: str = "#24292F") -> str:
 
 def _node_xml(ns: _NodeShape, opts: DiagramOptions) -> str:
     n = ns.node
-    fill, line = TYPE_STYLE.get(n.device_type, TYPE_STYLE["unknown"])
+    fill, line, kind = node_visual(n)
+    pattern = 3 if n.manual else 1 if n.verified else 2  # dotted: documented by the user
     px, py = ns.cx - ns.parent_x, ns.cy - ns.parent_y
     conn = ""
     if ns.points:
@@ -189,13 +191,12 @@ def _node_xml(ns: _NodeShape, opts: DiagramOptions) -> str:
             + cell("LocPinX", W_IN / 2, "Width*0.5") + cell("LocPinY", H_IN / 2, "Height*0.5")
             + cell("Angle", 0) + cell("FlipX", 0) + cell("FlipY", 0)
             + cell("LineWeight", 1.5 / 72, unit="PT") + cell("LineColor", _hex(line))
-            + cell("LinePattern", 1 if n.verified else 2) + cell("FillForegnd", _hex(fill))
+            + cell("LinePattern", pattern) + cell("FillForegnd", _hex(fill))
             + cell("FillPattern", 1)
-            + cell("Rounding", 0.08 if TYPE_SHAPE.get(n.device_type, "rounded") == "rounded"
-                   else 0.0)
+            + cell("Rounding", 0.08 if kind == "rounded" else 0.0)
             + cell("VerticalAlign", 1) + cell("ObjType", 1)
             + _char(8.0) + _shape_data({"Netfish ID": n.id, **node_properties(n)}) + conn
-            + _geometry(TYPE_SHAPE.get(n.device_type, "rounded"))
+            + _geometry(kind)
             + f"<Text>{escape(text)}</Text></Shape>")
 
 
@@ -423,7 +424,34 @@ def _rels(rels: list[tuple[str, str, str]]) -> str:
 
 
 def render_bytes(topo: NetworkTopology, opts: DiagramOptions) -> bytes:
-    pages = [_render_page(topo, pg, opts) for pg in page_plan(topo, opts)]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, text in _parts([_render_page(topo, pg, opts) for pg in page_plan(topo, opts)],
+                                 opts.title).items():
+            z.writestr(name, text)
+    return buf.getvalue()
+
+
+def template_parts() -> list[tuple[str, str]]:
+    """The package with one page and ``@@NAME@@`` marks, filled in by the browser editor."""
+    page = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            f'<PageContents xmlns="{NS}" xmlns:r="{NS_R}" xml:space="preserve">'
+            "<Shapes>@@SHAPES@@</Shapes>@@CONNECTS@@</PageContents>")
+    width, height = 7001.0, 8003.0  # numbers that appear nowhere else
+    parts = _parts([_PageOut("@@TITLE@@", page, width, height, 0, 0)], "@@TITLE@@",
+                   date="@@DATE@@")
+    marks = {_num(width / 2): "@@CX@@", _num(height / 2): "@@CY@@", _num(width): "@@WIDTH@@",
+             _num(height): "@@HEIGHT@@"}
+    out = []
+    for name, text in parts.items():
+        for value, mark in marks.items():
+            text = text.replace(f'"{value}"', f'"{mark}"')
+        out.append((name, text))
+    return out
+
+
+def _parts(pages: list[_PageOut], title: str, date: str | None = None) -> dict[str, str]:
+    """Every part of the package: name -> XML."""
     first = pages[0]
     overrides = [("/visio/document.xml", CT_DOC), ("/visio/pages/pages.xml", CT_PAGES),
                  ("/visio/windows.xml", CT_WINDOWS),
@@ -454,34 +482,28 @@ def render_bytes(topo: NetworkTopology, opts: DiagramOptions) -> bytes:
             'metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" '
             'xmlns:dcterms="http://purl.org/dc/terms/" '
             'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
-            f"<dc:title>{escape(clean_text(opts.title, 200))}</dc:title>"
+            f"<dc:title>{escape(clean_text(title, 200))}</dc:title>"
             "<dc:creator>netfish</dc:creator>"
-            f'<dcterms:created xsi:type="dcterms:W3CDTF">{now_iso().replace("+00:00", "Z")}'
+            f'<dcterms:created xsi:type="dcterms:W3CDTF">{date or now_iso().replace("+00:00", "Z")}'
             "</dcterms:created></cp:coreProperties>")
     app = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
            '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/'
            'extended-properties"><Application>netfish</Application>'
            "<Template></Template></Properties>")
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("[Content_Types].xml", ctypes)
-        z.writestr("_rels/.rels", _rels([("rId1", REL_DOC, "visio/document.xml"),
-                                          ("rId2", REL_CORE, "docProps/core.xml"),
-                                          ("rId3", REL_APP, "docProps/app.xml")]))
-        z.writestr("docProps/core.xml", core)
-        z.writestr("docProps/app.xml", app)
-        z.writestr("visio/document.xml", _document_xml())
-        z.writestr("visio/_rels/document.xml.rels",
-                   _rels([("rId1", REL_PAGES, "pages/pages.xml"),
-                          ("rId2", REL_WINDOWS, "windows.xml")]))
-        z.writestr("visio/windows.xml", windows)
-        z.writestr("visio/pages/pages.xml", _pages_xml(pages))
-        z.writestr("visio/pages/_rels/pages.xml.rels",
-                   _rels([(f"rId{i + 1}", REL_PAGE, f"page{i + 1}.xml")
-                          for i in range(len(pages))]))
-        for i, p in enumerate(pages):
-            z.writestr(f"visio/pages/page{i + 1}.xml", p.xml)
-    return buf.getvalue()
+    parts = {
+        "[Content_Types].xml": ctypes,
+        "_rels/.rels": _rels([("rId1", REL_DOC, "visio/document.xml"),
+                              ("rId2", REL_CORE, "docProps/core.xml"),
+                              ("rId3", REL_APP, "docProps/app.xml")]),
+        "docProps/core.xml": core, "docProps/app.xml": app,
+        "visio/document.xml": _document_xml(),
+        "visio/_rels/document.xml.rels": _rels([("rId1", REL_PAGES, "pages/pages.xml"),
+                                                ("rId2", REL_WINDOWS, "windows.xml")]),
+        "visio/windows.xml": windows, "visio/pages/pages.xml": _pages_xml(pages),
+        "visio/pages/_rels/pages.xml.rels": _rels([(f"rId{i + 1}", REL_PAGE, f"page{i + 1}.xml")
+                                                   for i in range(len(pages))])}
+    parts |= {f"visio/pages/page{i + 1}.xml": p.xml for i, p in enumerate(pages)}
+    return parts
 
 
 def export(topo: NetworkTopology, path: Path, opts: DiagramOptions) -> Path:

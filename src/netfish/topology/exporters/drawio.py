@@ -20,8 +20,6 @@ from ..models import DeviceNode, NetworkTopology, TopologyLink
 from .common import (
     NODE_H,
     NODE_W,
-    TYPE_SHAPE,
-    TYPE_STYLE,
     DiagramOptions,
     Page,
     clean_text,
@@ -32,6 +30,7 @@ from .common import (
     link_properties,
     node_label,
     node_properties,
+    node_visual,
     page_content,
     page_plan,
     parallel_index,
@@ -40,6 +39,7 @@ from .common import (
 
 _SHAPE_STYLE = {"ellipse": "ellipse;", "hexagon": "shape=hexagon;perimeter=hexagonPerimeter2;"
                 "size=0.12;", "cloud": "ellipse;shape=cloud;", "rect": "rounded=0;",
+                "diamond": "rhombus;",
                 "rounded": "rounded=1;arcSize=12;"}
 _RESERVED = {"id", "label", "placeholders", "tooltip", "link"}
 
@@ -61,9 +61,11 @@ def _data_attrs(props: dict[str, object]) -> str:
 
 
 def _node_style(node: DeviceNode) -> str:
-    fill, line = TYPE_STYLE.get(node.device_type, TYPE_STYLE["unknown"])
-    shape = _SHAPE_STYLE[TYPE_SHAPE.get(node.device_type, "rounded")]
+    fill, line, kind = node_visual(node)
+    shape = _SHAPE_STYLE[kind]
     dashed = "dashed=1;" if not node.verified else ""
+    if node.manual:
+        dashed = "dashed=1;dashPattern=1 3;"
     return (f"{shape}whiteSpace=wrap;html=0;fillColor={fill};strokeColor={line};"
             f"strokeWidth=1.5;fontSize=11;{dashed}")
 

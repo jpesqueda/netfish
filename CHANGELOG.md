@@ -3,6 +3,63 @@
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.3] - 2026-12-28
+
+**Netfish v0.3.3 — Hybrid Network Discovery & Interactive Topology Editor.** Backwards
+compatible with 0.3.2 snapshots and topology files; behavior changes are listed in
+[docs/migration-0.3.3.md](docs/migration-0.3.3.md).
+
+### Added
+- Discovery modes: `--seed-only` (default), `--selective` (menu, or `--select*` options),
+  `--recursive` with `--scope` / `--allow`, and offline. `--deny` and `--no-ssh-*` always
+  win. `Discovery/` records the inventory, the access status and every decision.
+- Device classification (category, family, vendor, model, platform) with confidence, source
+  and evidence; `--classification` for your own rules
+  ([docs/device-classification.md](docs/device-classification.md)).
+- Independent access, collection, identity, validation, operation and discovery states: a
+  failed login is not an outage, and nothing passes without evidence.
+- Credential profiles with a deterministic precedence, `connection_allowed: false` and an
+  extension point for secret stores
+  ([docs/credential-profiles.md](docs/credential-profiles.md)).
+- Topology workspace: the original evidence, your edits and the result in separate files,
+  with change history, undo, schema migration and incremental updates that keep the edits
+  (`netfish topology update`; [docs/topology-workspace.md](docs/topology-workspace.md)).
+- Offline HTML topology editor: manual devices and links, properties, groups, layouts,
+  alignment, lock, mini-map, undo/redo, save and reopen, Visio / Draw.io / Excel / SVG /
+  JSON export from the page (`netfish topology edit`;
+  [docs/topology-editor.md](docs/topology-editor.md)).
+- Bulk hide, remove, exclude and restore by category, family, vendor, role, site, name,
+  subnet..., with lasting rules, and saved views (`netfish topology bulk` / `views`;
+  [docs/bulk-management.md](docs/bulk-management.md)).
+- `netfish topology export`: edited topology, by scope or view, without dangling links.
+- `--include-*`, `--exclude-*` and network views in `netfish diagram`; layouts `dual-core`,
+  `hub-and-spoke`, `mesh` and `manual`.
+- Host lists from Excel (`-hf devices.xlsx`).
+- `examples/topology_benchmark.py`; results in [docs/benchmarks.md](docs/benchmarks.md).
+
+### Changed
+- Interactive menu `[10] Network Diagrams & Topology`: nine new entries; it stays open
+  until `Q`, which returns to the main menu.
+- Topology Excel workbook rewritten: up to 25 sheets, only those with data, as tables with
+  links ([docs/excel-export.md](docs/excel-export.md)). **Sheets renamed**: Summary →
+  Overview, Interface Details → Interfaces, Port-channels → Port Channels, Cross-Device
+  Validation and Topology Findings → Findings.
+- `netfish topology discover` also writes `Discovery/`, `Workspace/` and `Editor/`
+  (`--no-workspace` to skip them).
+- Topology JSON schema 2; schema 1 is read and migrated.
+
+### Fixed
+- Discovery of a testbed used the first device's credentials on every device. Each device
+  now uses only its own.
+- An OSPF or EIGRP neighbor on a point-to-point link appeared as a second, unknown device
+  next to the CDP/LLDP neighbor of the same interface.
+- Two collections started within the same second could ask for the same snapshot folder.
+- `--name` could write an export outside the output folder.
+
+### Not verified
+- No real device, Microsoft Visio, draw.io application, Edge or Firefox was used: see
+  [docs/test-report-0.3.3.md](docs/test-report-0.3.3.md).
+
 ## [0.3.2] - 2026-12-18
 
 **Netfish v0.3.2 — Hybrid Parser Engine, Network Topology & Enterprise Assurance.** Backwards

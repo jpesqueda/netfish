@@ -73,6 +73,23 @@ text. No telemetry is collected or sent.
   (including link data and assurance findings).
 - No proprietary vendor stencils are shipped.
 
+## Topology editor, workspace and credential profiles (0.3.3)
+
+- Default discovery contacts only the given devices. Neighbors need an explicit choice
+  (`--selective`) or an authorized range (`--recursive --scope`). Exclusions win over
+  everything, including an explicit choice.
+- One credential per device: a profile's password is never tried on a device assigned to
+  another profile, and no second credential is tried after a failure.
+- Plain-text passwords in a profiles file are refused; error messages do not repeat them.
+  No generated file contains a secret (tested by searching every file, also inside VSDX).
+- The editor page works offline: `default-src 'none'`, its script allowed by hash, no
+  `eval`, no `innerHTML`, no storage, no request. A hostile device name stays text in HTML,
+  SVG, Draw.io, Visio, GraphML and Excel (tested).
+- Workspace files are untrusted input: unknown fields, colors, icons, actions and positions
+  are rejected; no path from the file is used; the evidence is tied by SHA-256. The checksum
+  detects accidental or careless changes; it is not a signature.
+- Export names cannot contain folders. CSV and Excel cells never start a formula.
+
 ## Plugins and custom parsers
 
 Python parsers and plugins are never loaded from snapshots, reports or the current

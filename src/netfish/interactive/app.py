@@ -138,6 +138,9 @@ class Session:
     last_pre: str = ""
     last_post: str = ""
     last_topology: str = ""
+    #: project folder of the topology workspace (0.3.3)
+    project: str = ""
+    credential_profiles: str = ""
     rules: str = ""
     expected: str = ""
     discovery_dir: str = "Discovery"
@@ -833,54 +836,165 @@ def _topology_source(ui: UI, s: Session, title: str) -> tuple[list[str], str | N
     return argv, password
 
 
+DISCOVERY_MODES = ("Seed only: collect the given devices, draw their neighbors",
+                   "Selective: choose which neighbors to collect",
+                   "Recursive: collect the neighbors inside an authorized scope")
+
+
+def _discovery_args(ui: UI, s: Session, source: Source) -> tuple[list[str], str | None]:
+    """Credentials, project folder and discovery mode of a live discovery."""
+    argv = [*source.args()]
+    password: str | None = None
+    profiles = ui.path("Credential profiles file (YAML)", s.credential_profiles or None,
+                       required=False)
+    s.credential_profiles = str(profiles or "")
+    if profiles:
+        argv += ["--credential-profiles", str(profiles)]
+    if source.kind != "testbed" and (not profiles or ui.confirm(
+            "Also use one user name for devices without a profile", False)):
+        username, password = ask_credentials(ui, s, source)
+        if username:
+            argv += ["-u", username]
+            s.last.username = username
+    mode = ui.pick("Discovery mode", DISCOVERY_MODES, 0)
+    if mode:
+        required = mode == 2
+        scope = ui.ask("Authorized scope (CIDRs, comma-separated)", required=required)
+        argv.append("--recursive" if required else "--selective")
+        argv += [x for c in scope.split(",") if c.strip() for x in ("--scope", c.strip())]
+        deny = ui.ask("Never contact (addresses, CIDRs or name patterns)")
+        argv += ["--deny", deny] if deny else []
+        no_ssh = ui.ask("Never log in to these categories")
+        argv += ["--no-ssh-category", no_ssh] if no_ssh else []
+        if required:
+            argv += ["--max-depth", str(ui.integer("Maximum depth", 1, 1))]
+        argv += ["--max-devices", str(ui.integer("Maximum devices", 50, 1))]
+    s.last.source = source
+    return argv, password
+
+
+def _workspace(ui: UI, s: Session) -> str:
+    """The project folder of an existing workspace."""
+    path = ui.path("Project folder or workspace file", s.project or None)
+    s.project = str(path)
+    return s.project
+
+
+def _diagram_discover(ui: UI, s: Session, source: Source) -> None:
+    argv, password = _discovery_args(ui, s, source)
+    project = ui.ask("Project folder", s.project or "Topology_Project", required=True)
+    argv += ["-o", project, "--timestamp" if (Path(project) / "Topology_Checks").is_dir()
+             else "--overwrite"]
+    if run_cli(ui, ["topology", "discover", *argv], password) == 0:
+        s.project = project
+        s.last_topology = str(Path(project) / "Topology" / "topology.json")
+        if ui.confirm("Open the topology editor", True):
+            run_cli(ui, ["topology", "edit", "--workspace", project])
+
+
+def _diagram_generate(ui: UI, s: Session) -> None:
+    from ..topology.layout import LAYOUTS
+
+    snap = ui.ask("Snapshot directories (comma-separated)", s.last_post or s.last_pre or None,
+                  required=True)
+    argv = ["diagram", *[x for p in snap.split(",") if p.strip()
+                         for x in ("--snapshot", p.strip())]]
+    argv += ["-F", ui.ask("Formats", "html,vsdx,drawio,json"),
+             "--view", ui.ask("Links (physical, logical, both) and network view", "both")]
+    layout = ui.ask(f"Layout ({', '.join(LAYOUTS)})", "automatic")
+    if layout != "automatic":
+        argv += ["--layout", layout]
+    group = ui.ask("Group by (site, role, vendor, family; empty: none)")
+    argv += ["--group-by", group] if group else []
+    exclude = ui.ask("Leave out categories (e.g. access-point,ip-phone)")
+    argv += ["--exclude-category", exclude] if exclude else []
+    dest = ui.ask("Output directory (default: next to the evidence)")
+    argv += ["--dest", dest] if dest else []
+    if ui.confirm("Leave out management IPs, serials and descriptions (sharing)", False):
+        argv.append("--redact")
+    run_cli(ui, argv)
+
+
+def _diagram_edit(ui: UI, s: Session) -> None:
+    path = ui.path("Topology JSON, workspace file or project folder",
+                   s.project or s.last_topology or None)
+    assert path is not None
+    known = path.is_dir() or path.name.startswith("topology_workspace")
+    if known:
+        s.project = str(path)
+    else:
+        s.last_topology = str(path)
+    run_cli(ui, ["topology", "edit", "--workspace" if known else "--topology", str(path)])
+
+
+def _diagram_update(ui: UI, s: Session) -> None:
+    argv, password = ["topology", "update", "--workspace", _workspace(ui, s)], None
+    kind = ui.pick("New evidence", ("Collect again (live, read-only)", "Existing snapshot",
+                                    "Topology JSON"), 0)
+    if kind == 0:
+        more, password = _discovery_args(ui, s, ask_source(ui, s, "UPDATE TOPOLOGY"))
+        argv += more
+    elif kind == 1:
+        argv += ["--snapshot", str(ui.path("Snapshot directory", s.last_post or None))]
+    else:
+        argv += ["--topology", str(ui.path("Topology JSON"))]
+    run_cli(ui, argv, password)
+
+
+def _diagram_export(ui: UI, s: Session) -> None:
+    argv = ["topology", "export", "--workspace", _workspace(ui, s),
+            "-F", ui.ask("Formats (vsdx, drawio, xlsx, json, svg, graphml, html, all)", "all")]
+    view = ui.ask("Network view (visible: as in the editor; or infrastructure-only, campus, "
+                  "no-endpoints, ...)", "visible")
+    argv += ["--view", view] if view != "visible" else []
+    dest = ui.ask("Output directory (default: <project>/Exports)")
+    argv += ["--dest", dest] if dest else []
+    run_cli(ui, argv)
+
+
+def _diagram_credentials(ui: UI, s: Session) -> None:
+    path = ui.path("Credential profiles file (YAML)", s.credential_profiles or None)
+    s.credential_profiles = str(path)
+    argv = ["topology", "credentials", "--credential-profiles", str(path)]
+    if s.project and ui.confirm(f"Show the profile of every device of {s.project}", True):
+        argv += ["--workspace", s.project]
+    run_cli(ui, argv)
+
+
 def diagrams_menu(ui: UI, s: Session) -> None:
-    formats = {"1": "json,html", "2": "html,vsdx,drawio", "3": "html,vsdx,drawio",
-               "4": "html,vsdx,drawio,json", "5": "html", "6": "vsdx", "7": "drawio",
-               "8": "html", "9": "all,xlsx"}
+    """Stays open until Q, also after an error."""
     while True:
-        choice = ui.menu("NETWORK DIAGRAMS", [
-            ("1", "Discover Network Topology"), ("2", "Generate Physical Diagram"),
-            ("3", "Generate Logical Diagram"), ("4", "Generate Diagram from Snapshot"),
-            ("5", "Open Saved Topology"), ("6", "Export to Microsoft Visio"),
-            ("7", "Export to Draw.io"), ("8", "Generate Interactive HTML"),
-            ("9", "Export All Formats")])
+        choice = ui.menu("NETWORK DIAGRAMS & TOPOLOGY", [
+            ("1", "Discover from Seed IP"), ("2", "Discover from Host List"),
+            ("3", "Discover from Testbed"), ("4", "Generate from Existing Snapshots"),
+            ("5", "Open Interactive Topology Editor"), ("6", "Update Existing Topology"),
+            ("7", "Export Diagram"), ("8", "View Discovery Inventory"),
+            ("9", "Manage Credential Profiles")], q_returns=True)
+        prev = s.last.source
         try:
-            if choice == "4":
-                snap = ui.path("Snapshot directory", s.last_post or s.last_pre or None)
-                src, password = ["--snapshot", str(snap)], None
-            elif choice == "5":
-                topo = ui.path("Topology JSON", s.last_topology or None)
-                s.last_topology = str(topo)
-                src, password = ["--topology", str(topo)], None
-                run_cli(ui, ["topology", "show", *src])
-                if not ui.confirm("Export it as an interactive HTML diagram", True):
-                    _pause(ui)
-                    continue
+            if choice == "1":
+                host = ui.ask("Seed address (or several separated by commas)",
+                              prev.value if prev and prev.kind == "host" else None, required=True)
+                _diagram_discover(ui, s, Source("host", host))
+            elif choice == "2":
+                _diagram_discover(ui, s, Source("file", str(ui.path(
+                    "Host file (TXT, CSV or Excel)",
+                    prev.value if prev and prev.kind == "file" else None))))
+            elif choice == "3":
+                _diagram_discover(ui, s, Source("testbed", str(ui.path(
+                    "Testbed YAML", prev.value if prev and prev.kind == "testbed" else None))))
+            elif choice == "8":
+                run_cli(ui, ["topology", "show", "--workspace", _workspace(ui, s)])
             else:
-                src, password = _topology_source(ui, s, "NETWORK DIAGRAMS")
-            cmd = ["topology", "discover"] if choice == "1" else ["diagram"]
-            argv = [*cmd, *src, "-F", formats[choice]]
-            if choice == "3":
-                argv += ["--view", "logical"]
-            elif choice in ("4", "9"):
-                argv += ["--view", "both"]
-            layout = ui.ask("Layout (automatic, hierarchical, spine-leaf, force-directed, "
-                            "radial, ring, grid)", "automatic")
-            if layout and layout != "automatic":
-                argv += ["--layout", layout]
-            group = ui.ask("Group by (site, role, vendor, family; empty: none)")
-            if group:
-                argv += ["--group-by", group]
-            dest = ui.ask("Output directory (default: next to the evidence)")
-            if dest:
-                argv += ["--dest", dest]
-            if ui.confirm("Leave out management IPs, serials and descriptions (sharing)",
-                          False):
-                argv.append("--redact")
-            run_cli(ui, argv, password)
+                {"4": _diagram_generate, "5": _diagram_edit, "6": _diagram_update,
+                 "7": _diagram_export, "9": _diagram_credentials}[choice](ui, s)
             _pause(ui)
         except Back:
             continue
+        except KeyboardInterrupt:
+            ui.warn("operation cancelled")
+        except (NetfishError, ValueError, OSError) as exc:
+            ui.error(str(exc))
 
 
 def assurance_menu(ui: UI, s: Session) -> None:

@@ -434,9 +434,11 @@ def test_graphml_svg_json_and_xlsx(evil: tuple[NetworkTopology, Path]) -> None:
     import openpyxl
 
     wb = openpyxl.load_workbook(out / "t.xlsx")
-    assert {"Device Inventory", "Physical Links", "Logical Links", "Interface Details",
-            "Port-channels", "Redundancy", "Cross-Device Validation",
-            "Topology Findings"} <= set(wb.sheetnames)
+    # 0.3.3 renamed the sheets (docs/migration-0.3.3.md): the content is still there
+    assert {"Overview", "Device Inventory", "Physical Links", "Logical Links", "Interfaces",
+            "Port Channels", "Redundancy", "Findings"} <= set(wb.sheetnames)
+    kinds = {r[0] for r in wb["Findings"].iter_rows(min_row=2, values_only=True)}
+    assert "cross-device check" in kinds
 
 
 def test_png_needs_cairosvg_or_says_so(tmp_path: Path) -> None:
@@ -598,7 +600,7 @@ def test_interactive_diagram_and_assurance_menus(tmp_path: Path,
     snap = tmp_path / "snap"
     snap.mkdir()
     answers = iter([
-        "10", "4", str(snap), "hierarchical", "role", "", "n", "", "b",
+        "10", "4", str(snap), "", "", "hierarchical", "role", "", "", "n", "", "q",
         "11", "5", "2", str(snap), "", "", "b",
         "8", "7", "iosxe,nxos", "", "", "b",
         "q"])

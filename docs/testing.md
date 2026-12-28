@@ -1,7 +1,10 @@
-# Testing (0.3.1)
+# Testing
+
+What was tested for 0.3.3, and what was not: [test-report-0.3.3.md](test-report-0.3.3.md).
 
 `python -m pytest` runs everything offline (no device, no network). Genie tests are
-skipped unless `netfish[genie]` is installed.
+skipped unless `netfish[genie]` is installed; the editor tests need `node`, and its browser
+tests `playwright` plus Chrome (`NETFISH_CHROME` to choose it).
 
 ## Categories
 
@@ -11,6 +14,7 @@ skipped unless `netfish[genie]` is installed.
 | Parser (synthetic fixtures) | `tests/fixtures/<os>/<command>/<case>/` via `tests/test_parsers_golden.py` | each parser against an expected JSON |
 | Integration (mock lab) | `tests/test_031_cli.py`, `tests/test_interactive.py`, `tests/test_reports.py`, `tests/test_activity.py` | PRE/POST/compare/report/health/coverage/retry/resume/reuse-pre end to end with `protocol: mock` devices |
 | Synthetic outputs | `examples/lab/mocks*/ACC-SW1`, `tests/fixtures/iosxe/*/synthetic_c9300_stack` | hand-written C9300 2-member stack in the documented format; **not real captures** (`tests/fixtures/iosxe/SYNTHETIC.md`) |
+| Topology 0.3.3 | `tests/test_033_*.py` | classification, states, discovery modes, workspace, 500-device scenario, exports, CLI and menu; the editor in Node and in Chrome |
 | Real-output fixtures | none added in 0.3.1 | - |
 | Real devices | **not run** for 0.3.1 | - |
 

@@ -61,6 +61,11 @@
 | `netfish.topology.layout` | (0.3.2) 8 layouts, saved positions |
 | `netfish.topology.exporters` | (0.3.2) HTML viewer, VSDX (+ structural check), Draw.io, JSON, GraphML, SVG, Excel, PNG; redaction; standard library only |
 | `netfish.topology.synthetic` | (0.3.2) synthetic scenarios for tests and benchmarks (never presented as real data) |
+| `netfish.topology.classify` / `states` / `filters` | (0.3.3) device classification with evidence; independent states; filters and network views |
+| `netfish.topology.discovery` / `picker` / `credentials` | (0.3.3) discovery modes and policy, selection menu, credential profiles |
+| `netfish.topology.workspace` / `update` / `identity` | (0.3.3) editable overlay over the evidence, incremental updates, device matching |
+| `netfish.topology.exporters.editor` + `assets/` | (0.3.3) offline HTML editor (vanilla JavaScript; the model and exporters also run in Node for the tests) |
+| `netfish.cli_workspace` | (0.3.3) `netfish topology edit/update/export/views/bulk/credentials` |
 | `netfish.cli_topology` | (0.3.2) `netfish topology discover/validate/show` and `netfish diagram` |
 | `netfish.parsing.registry` | (0.3.2) parser registry and metadata across all backends; theoretical coverage |
 | `netfish.parsing.schemas` | (0.3.2) schema catalog (`parsing/data/schemas.yaml`), normalization of any backend result to netfish objects, compatibility, field policies |

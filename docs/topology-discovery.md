@@ -1,4 +1,4 @@
-# Topology discovery (0.3.2)
+# Topology discovery (0.3.3)
 
 `netfish topology discover` builds a network topology from read-only evidence: a saved
 snapshot, several snapshots combined, or a live collection that uses the same
@@ -71,6 +71,23 @@ patterns:                 # fnmatch on the device name or hostname
   "ACC-*": {role: access, site: HQ}
 ```
 
+## Discovery modes
+
+| Mode | Who is contacted |
+|---|---|
+| `--seed-only` (default) | the devices you give; their neighbors are drawn, not contacted |
+| `--selective` | also the neighbors you choose, in a menu or with `--select`, `--select-category`, `--select-family`, `--select-all` |
+| `--recursive` | also the infrastructure neighbors inside `--scope` / `--allow`, round after round |
+| `--snapshot`, `--topology` | nobody (offline) |
+
+In every mode: `--deny` (addresses, CIDRs, name patterns) and `--no-ssh-category`,
+`--no-ssh-family`, `--no-ssh-vendor` always win; no device is contacted twice, so loops
+end; a device that cannot be accessed stays in the topology with the reason
+([device states](device-classification.md#device-states)). `Discovery/Collection_Plan.json`
+records every decision. Credentials per device: [credential-profiles.md](credential-profiles.md).
+
+`--include-*` / `--exclude-*` and `--view` only change what is drawn, never who is contacted.
+
 ## Recursive discovery
 
 `--recursive` collects, in rounds, the infrastructure neighbors discovered in the
@@ -78,10 +95,12 @@ previous round, **only** when their management address is inside a `--scope` CID
 (repeatable). It never connects to every neighbor automatically: without `--scope`
 nothing beyond the seeds is contacted. `--max-depth` (1 to 5, default 1) and
 `--max-devices` bound the run. Phones, access points, servers and endpoints are never
-collected. The same credentials are used; nothing is stored.
+collected in this mode. Without credential profiles the same credentials are used; nothing
+is stored.
 
 ## Output
 
+The project folder is described in [topology-workspace.md](topology-workspace.md).
 `Topology/topology.json` (schema in [network-diagrams.md](network-diagrams.md)) plus
 every format requested with `-F`. The live collection is a normal snapshot in
 `Topology_Checks/`, so it can be re-used offline later
@@ -90,7 +109,7 @@ every format requested with `-F`. The live collection is a normal snapshot in
 ## Limitations
 
 * Tested only with synthetic topologies (`netfish.topology.synthetic`) and the mock lab
-  (`examples/lab/testbed_topology.yaml`); no real device was used for 0.3.2. See
+  (`examples/lab/testbed_topology.yaml`); no real device was used for 0.3.2 or 0.3.3. See
   [real-device-testing.md](real-device-testing.md).
 * IOS / IOS-XE evidence is the most complete; NX-OS and EOS give links from CDP/LLDP
   and interfaces, with fewer routing and port-channel details.

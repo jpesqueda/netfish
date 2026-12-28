@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..classify import category_label
 from ..models import DeviceNode, LinkStatus, NetworkTopology, TopologyLink
 
 #: status -> line colour (validation result first, then operational state)
@@ -20,10 +22,23 @@ TYPE_STYLE = {
     "access-point": ("#fef9c3", "#a16207"), "server": ("#f3f4f6", "#374151"),
     "phone": ("#f5f5f4", "#57534e"), "cloud": ("#f8fafc", "#64748b"),
     "unknown": ("#f8fafc", "#64748b"),
+    # 0.3.3: the other categories of the classification engine
+    "hypervisor": ("#eef2ff", "#4338ca"), "storage": ("#f1f5f9", "#334155"),
+    "camera": ("#fdf2f8", "#9d174d"), "printer": ("#fafaf9", "#44403c"),
+    "workstation": ("#f0f9ff", "#0c4a6e"), "iot-device": ("#ecfccb", "#4d7c0f"),
+    "security-appliance": ("#ffe4e6", "#9f1239"), "wan-appliance": ("#e0e7ff", "#3730a3"),
+    "sd-wan-edge": ("#cffafe", "#0e7490"), "virtual-appliance": ("#f5f3ff", "#5b21b6"),
+    "internet": ("#eff6ff", "#1d4ed8"), "wan": ("#eff6ff", "#1d4ed8"),
+    "isp": ("#eff6ff", "#1d4ed8"),
 }
 #: device type -> generic shape (rounded | rect | ellipse | hexagon | cloud), original to netfish
 TYPE_SHAPE = {"router": "ellipse", "firewall": "hexagon", "load-balancer": "hexagon",
-              "cloud": "cloud", "server": "rect", "access-point": "ellipse"}
+              "cloud": "cloud", "server": "rect", "access-point": "ellipse",
+              "internet": "cloud", "wan": "cloud", "isp": "cloud", "sd-wan-edge": "ellipse",
+              "security-appliance": "hexagon", "hypervisor": "rect", "storage": "rect"}
+SHAPES = ("rounded", "rect", "ellipse", "hexagon", "cloud", "diamond")
+#: links documented by the user are never drawn like discovered ones
+MANUAL_COLOR = "#8250df"
 NODE_W, NODE_H = 150.0, 62.0
 TYPE_LABEL = {"router": "Router", "switch": "Switch", "l3-switch": "Layer 3 switch",
               "firewall": "Firewall", "load-balancer": "Load balancer",
@@ -40,10 +55,35 @@ class DiagramOptions:
     collapse_port_channels: bool = False
     group_by: str | None = None  # site | role | vendor | family | None
     title: str = "Network Topology"
+    #: also draw discovered devices without any drawn link (workspace exports)
+    all_devices: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+_HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
+
+
+def lighten(color: str, amount: float = 0.85) -> str:
+    """The same hue on a light background (text stays readable)."""
+    rgb = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{int(c + (255 - c) * amount + 0.5):02x}" for c in rgb)
+
+
+def node_visual(node: DeviceNode) -> tuple[str, str, str]:
+    """(fill, line, shape): the user's colour and icon win over the category style."""
+    kind = node.device_type if node.device_type in TYPE_STYLE else node.category
+    fill, line = TYPE_STYLE.get(kind, TYPE_STYLE["unknown"])
+    if node.color and _HEX_COLOR.fullmatch(node.color):
+        fill, line = lighten(node.color), node.color.lower()
+    shape = node.icon if node.icon in SHAPES else TYPE_SHAPE.get(kind, "rounded")
+    return fill, line, shape
+
+
 def link_color(lk: TopologyLink) -> str:
+    if lk.color and _HEX_COLOR.fullmatch(lk.color):
+        return lk.color.lower()
+    if lk.manual:
+        return MANUAL_COLOR
     if lk.status is LinkStatus.CONFLICT:
         return STATUS_COLOR["FAIL"]
     if lk.validation:
@@ -57,13 +97,15 @@ def link_color(lk: TopologyLink) -> str:
 
 def link_dashed(lk: TopologyLink) -> bool:
     """Discovery certainty is drawn with the line pattern (colour is the state)."""
+    if lk.discovery_status in ("STALE", "NOT_OBSERVED"):
+        return True
     return lk.status in (LinkStatus.INFERRED, LinkStatus.UNVERIFIED) or lk.layer == "logical" \
         and lk.kind != "port-channel"
 
 
 def node_label(node: DeviceNode, opts: DiagramOptions) -> list[str]:
-    lines = [node.hostname or node.id]
-    model = node.model or TYPE_LABEL.get(node.device_type, "")
+    lines = [node.label]
+    model = node.model or TYPE_LABEL.get(node.device_type) or category_label(node.category)
     if node.stack_members and len(node.stack_members) > 1:
         model = f"{model} (stack x{len(node.stack_members)})"
     if model:
@@ -90,6 +132,10 @@ def short_interface(name: str | None) -> str:
 
 def link_label(lk: TopologyLink, opts: DiagramOptions) -> tuple[str, str, str]:
     """(label at a end, label at b end, middle label)."""
+    if lk.label:  # the user's own label replaces the generated one
+        ends = ("", "") if opts.hide_interfaces or lk.kind == "port-channel" else (
+            short_interface(lk.a.interface), short_interface(lk.b.interface))
+        return *ends, lk.label
     if opts.hide_interfaces:
         return "", "", ""
     def short(name: str | None) -> str:
@@ -132,7 +178,7 @@ def visible_nodes(topo: NetworkTopology, links: list[TopologyLink],
     """Inventory devices always; discovered nodes only when a drawn link uses them."""
     used = {d for lk in links for d in lk.devices}
     return [n for n in sorted(topo.nodes.values(), key=lambda n: n.id)
-            if n.in_inventory or n.id in used]
+            if opts.all_devices or n.in_inventory or n.id in used or n.manual]
 
 
 def group_of(node: DeviceNode, group_by: str | None) -> str | None:
@@ -163,7 +209,15 @@ def node_properties(node: DeviceNode) -> Mapping[str, Any]:
             "Device type": node.device_type, "Site": node.site, "Group": node.group,
             "Stack members": len(node.stack_members) or None,
             "Discovery confidence": node.confidence, "Identity": node.identity_status,
-            "Reachability": node.reachability}
+            "Reachability": node.reachability,
+            # 0.3.3
+            "Category": category_label(node.category), "Family": node.family,
+            "Classification confidence": node.classification_confidence,
+            "Access status": node.access_status, "Access reason": node.access_reason,
+            "Collection status": node.collection_status,
+            "Validation status": node.validation_status,
+            "Discovery status": node.discovery_status, "Provenance": node.provenance,
+            "Manually edited": ", ".join(node.manual_fields) or None, "Notes": node.notes}
 
 
 def link_properties(lk: TopologyLink) -> Mapping[str, Any]:
@@ -174,7 +228,13 @@ def link_properties(lk: TopologyLink) -> Mapping[str, Any]:
             "B device": lk.b.device, "B interface": lk.b.interface,
             "Speed (Mb/s)": lk.a.speed_mbps or lk.b.speed_mbps,
             "Port-channel": lk.a.port_channel or lk.b.port_channel,
-            "A status": lk.a.oper_status, "B status": lk.b.oper_status}
+            "A status": lk.a.oper_status, "B status": lk.b.oper_status,
+            # 0.3.3
+            "Link type": lk.link_type, "Provenance": lk.provenance,
+            "Discovery status": lk.discovery_status, "Duplex": lk.a.duplex or lk.b.duplex,
+            "MTU": lk.a.mtu or lk.b.mtu, "Native VLAN": lk.a.native_vlan or lk.b.native_vlan,
+            "Allowed VLANs": lk.a.allowed_vlans or lk.b.allowed_vlans,
+            "Manually edited": ", ".join(lk.manual_fields) or None, "Notes": lk.comment}
 
 
 @dataclass(frozen=True)
@@ -221,7 +281,8 @@ def page_content(topo: NetworkTopology, page: Page, opts: DiagramOptions
     popts = DiagramOptions(view=page.view, hide_interfaces=opts.hide_interfaces,
                            hide_mgmt_ip=opts.hide_mgmt_ip,
                            collapse_port_channels=opts.collapse_port_channels,
-                           group_by=opts.group_by, title=opts.title)
+                           group_by=opts.group_by, title=opts.title,
+                           all_devices=opts.all_devices)
     links = edges(topo, popts)
     if page.kinds is not None:
         links = [lk for lk in links if lk.kind in page.kinds]
@@ -261,7 +322,9 @@ def clean_text(value: object, limit: int = 2000) -> str:
 
 
 __all__ = ["ACCESS_ROLES", "CORE_ROLES", "L3_KINDS", "NODE_H", "NODE_W", "STATUS_COLOR",
-           "TYPE_LABEL", "TYPE_SHAPE", "TYPE_STYLE", "DiagramOptions", "Page", "clean_text",
+           "MANUAL_COLOR", "SHAPES", "TYPE_LABEL", "TYPE_SHAPE", "TYPE_STYLE",
+           "DiagramOptions", "Page", "clean_text",
            "edges", "group_of", "link_color", "link_dashed", "link_label", "link_properties",
-           "node_label", "node_properties", "page_content", "page_plan", "parallel_index",
+           "lighten", "node_label", "node_properties", "node_visual",
+           "page_content", "page_plan", "parallel_index",
            "safe_attr_name", "short_interface", "visible_nodes"]

@@ -31,8 +31,34 @@ py -m pip install "netfish[ntc]"             # NTC Templates as an extra parser 
 py -m pip install "netfish[all]"             # + scrapli, nornir, TTP/TextFSM, genie, excel
 ```
 
-Python 3.10 or later. Upgrading: [docs/migration-0.3.md](docs/migration-0.3.md) (from 0.2.x),
+Python 3.10 or later. Upgrading: [docs/migration-0.3.3.md](docs/migration-0.3.3.md)
+(from 0.3.2), [docs/migration-0.3.md](docs/migration-0.3.md) (from 0.2.x),
 [docs/migration-0.2.md](docs/migration-0.2.md) (from 0.1.x).
+
+## New in 0.3.3: Hybrid Network Discovery & Interactive Topology Editor
+
+```powershell
+netfish topology discover -ho 10.0.0.1 -u admin -o HQ     # collect, classify, draw
+netfish topology edit --workspace HQ                       # edit in the browser, offline
+netfish topology export --workspace HQ -F vsdx,drawio,xlsx
+```
+
+- **Discovery you control** ([docs/topology-discovery.md](docs/topology-discovery.md)): only
+  the devices you give (default), the neighbors you choose, or an authorized range. A device
+  that cannot be accessed stays in the diagram, with the reason.
+- **Topology editor** ([docs/topology-editor.md](docs/topology-editor.md)): one HTML file;
+  add manual devices and links, move, group, undo, save, and export to Visio, Draw.io, Excel
+  and SVG. The collected evidence is never modified
+  ([docs/topology-workspace.md](docs/topology-workspace.md)).
+- **Bulk management** ([docs/bulk-management.md](docs/bulk-management.md)): hide or remove
+  hundreds of phones or access points at once, by category, family, vendor, role...
+- **Classification and states**
+  ([docs/device-classification.md](docs/device-classification.md)), **credential profiles**
+  ([docs/credential-profiles.md](docs/credential-profiles.md)), a richer **Excel** workbook
+  ([docs/excel-export.md](docs/excel-export.md)).
+- Examples: [docs/cli-0.3.3.md](docs/cli-0.3.3.md). Upgrade notes:
+  [docs/migration-0.3.3.md](docs/migration-0.3.3.md). Tested with synthetic networks only;
+  what is pending: [docs/test-report-0.3.3.md](docs/test-report-0.3.3.md).
 
 ## New in 0.3.2: Hybrid Parser Engine, Network Topology & Enterprise Assurance
 
