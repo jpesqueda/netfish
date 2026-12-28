@@ -855,8 +855,21 @@ def build_topology(devices: Iterable[DeviceInput] | Snapshot, *,
                             "snapshot_taken_at": meta.get("taken_at"),
                             "change_id": devices.change_id, "label": devices.label})
         topo.collected_at = meta.get("taken_at") or topo.collected_at
+    if (overrides or {}).get("classification"):
+        apply_classification(topo, (overrides or {})["classification"])
     apply_roles(topo, overrides or {})
     return topo
+
+
+def apply_classification(topo: NetworkTopology, manual: Mapping[str, Mapping[str, str]]) -> None:
+    """The user's ``devices:`` of a classification file: it wins over every rule."""
+    for node in topo.nodes.values():
+        values = manual.get(node.id) or manual.get(node.hostname)
+        for key, value in (values or {}).items():
+            setattr(node, "os" if key == "platform" else key, value)
+        if values:
+            node.classification_source, node.classification_confidence = "manual", "HIGH"
+            node.device_type = device_type_for(node.category, node.capabilities)
 
 
 __all__ = ["TOPOLOGY_FEATURES", "DeviceInput", "TopologyBuilder", "build_topology",

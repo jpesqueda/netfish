@@ -14,9 +14,12 @@ def escape(value: object) -> str:
     return _escape(clean_text(value))
 
 NODE_KEYS = ("hostname", "management_ip", "vendor", "model", "os", "os_version", "serial",
-             "role", "device_type", "site", "group", "confidence", "reachability", "x", "y")
+             "role", "device_type", "site", "group", "confidence", "reachability", "category",
+             "family", "access_status", "collection_status", "validation_status",
+             "discovery_status", "provenance", "display_name", "notes", "x", "y")
 EDGE_KEYS = ("layer", "kind", "status", "validation", "protocols", "a_interface",
-             "b_interface", "speed_mbps", "port_channel")
+             "b_interface", "speed_mbps", "port_channel", "provenance", "link_type", "label",
+             "comment")
 
 
 def render(topo: NetworkTopology, opts: DiagramOptions) -> str:
@@ -50,7 +53,9 @@ def render(topo: NetworkTopology, opts: DiagramOptions) -> str:
                 "validation": lk.validation, "protocols": ",".join(lk.protocols),
                 "a_interface": lk.a.interface, "b_interface": lk.b.interface,
                 "speed_mbps": lk.a.speed_mbps or lk.b.speed_mbps,
-                "port_channel": lk.a.port_channel or lk.b.port_channel}
+                "port_channel": lk.a.port_channel or lk.b.port_channel,
+                "provenance": lk.provenance, "link_type": lk.link_type, "label": lk.label,
+                "comment": lk.comment}
         for k in EDGE_KEYS:
             v = vals.get(k)
             if v not in (None, ""):

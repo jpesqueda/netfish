@@ -82,7 +82,7 @@ Issues = "https://github.com/jpesqueda/netfish/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-netfish = ["py.typed", "parsers/**/templates/*.ttp", "parsers/**/templates/*.textfsm", "profiles/data/*.yaml", "collection/data/*.yaml", "parsing/data/*.yaml", "genie_derived/NOTICE", "genie_derived/LICENSE-genieparser.txt"]
+netfish = ["py.typed", "parsers/**/templates/*.ttp", "parsers/**/templates/*.textfsm", "profiles/data/*.yaml", "collection/data/*.yaml", "parsing/data/*.yaml", "topology/exporters/assets/*", "genie_derived/NOTICE", "genie_derived/LICENSE-genieparser.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

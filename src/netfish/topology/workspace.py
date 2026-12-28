@@ -255,7 +255,7 @@ def validate_document(data: Any) -> dict[str, Any]:
             raise WorkspaceError(f"groups.{k}: expected a mapping")
         out["groups"][str(k)] = {
             **({"color": _check_field("color", v["color"], f"groups.{k}")} if v.get("color")
-               else {}), "collapsed": bool(v.get("collapsed"))}
+               else {})}
     policies = data.get("policies") or []
     if not isinstance(policies, list):
         raise WorkspaceError("policies: expected a list")
@@ -814,6 +814,17 @@ class Workspace:
         except ValueError as exc:
             raise WorkspaceError(str(exc)) from exc
         self._tx("save view", lambda d: d["views"].update({name: checked}))
+
+    def delete_view(self, name: str) -> None:
+        if name not in self.data["views"]:
+            raise WorkspaceError(f"no saved view {name!r}")
+
+        def mutate(d: dict[str, Any]) -> None:
+            del d["views"][name]
+            if d["active_view"] == name:
+                d["active_view"] = "complete"
+
+        self._tx("delete view", mutate)
 
     def use_view(self, name: str) -> None:
         self.view(name)

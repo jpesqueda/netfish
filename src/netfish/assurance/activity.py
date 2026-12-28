@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -72,7 +73,11 @@ class Activity:
         """Where to write a new PRE/POST snapshot, refusing to clobber an old one."""
         target = self.snapshot_dir(phase)
         if timestamp:
-            target = timestamped(target)
+            base = target
+            target = timestamped(base)
+            while target.exists() and not overwrite:  # two rounds in the same second
+                time.sleep(0.1)
+                target = timestamped(base)
         check_target(target, overwrite=overwrite)
         return target
 

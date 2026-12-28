@@ -8,14 +8,15 @@ from xml.sax.saxutils import quoteattr
 
 from ..models import NetworkTopology
 from .common import (
-    TYPE_STYLE,
     DiagramOptions,
     clean_text,
     edges,
+    group_of,
     link_color,
     link_dashed,
     link_label,
     node_label,
+    node_visual,
     parallel_index,
     visible_nodes,
 )
@@ -25,6 +26,20 @@ W, H = 150.0, 62.0
 
 def escape(value: object) -> str:
     return _escape(clean_text(value))
+
+
+def _shape(kind: str, x: float, y: float) -> str:
+    """The open tag of the outline (fill and stroke are added by the caller)."""
+    if kind in ("ellipse", "cloud"):
+        return (f'<ellipse cx="{x + W / 2}" cy="{y + H / 2}" rx="{W / 2}" ry="{H / 2}"'
+                + (' data-shape="cloud"' if kind == "cloud" else ""))
+    if kind in ("hexagon", "diamond"):
+        rel = ((0.12, 0), (0.88, 0), (1, 0.5), (0.88, 1), (0.12, 1), (0, 0.5)) \
+            if kind == "hexagon" else ((0.5, 0), (1, 0.5), (0.5, 1), (0, 0.5))
+        pts = " ".join(f"{x + W * a:.1f},{y + H * b:.1f}" for a, b in rel)
+        return f'<polygon points="{pts}"'
+    return (f'<rect x="{x}" y="{y}" width="{W}" height="{H}" '
+            f'rx="{0 if kind == "rect" else 8}"')
 
 
 def render(topo: NetworkTopology, opts: DiagramOptions) -> str:
@@ -41,6 +56,20 @@ def render(topo: NetworkTopology, opts: DiagramOptions) -> str:
            'font-size="11">',
            f'<title>{escape(opts.title)}</title>',
            f'<text x="0" y="-35" font-size="16" font-weight="bold">{escape(opts.title)}</text>']
+    groups: dict[str, list[str]] = {}
+    for n in nodes:
+        g = group_of(n, opts.group_by)
+        if g:
+            groups.setdefault(g, []).append(n.id)
+    for name, members in sorted(groups.items()):
+        x0, y0 = min(pos[m]["x"] for m in members) - 20, min(pos[m]["y"] for m in members) - 34
+        x1 = max(pos[m]["x"] for m in members) + W + 20
+        y1 = max(pos[m]["y"] for m in members) + H + 20
+        out.append(f'<g class="group"><rect x="{x0:.1f}" y="{y0:.1f}" width="{x1 - x0:.1f}" '
+                   f'height="{y1 - y0:.1f}" rx="10" fill="#8c959f" fill-opacity="0.07" '
+                   'stroke="#8c959f" stroke-dasharray="6 4"/>'
+                   f'<text x="{x0 + 10:.1f}" y="{y0 + 16:.1f}" font-weight="bold" '
+                   f'fill="#57606a">{escape(name)}</text></g>')
     par = parallel_index(links)
     for lk in links:
         a, b = pos.get(lk.a.device), pos.get(lk.b.device)
@@ -72,11 +101,12 @@ def render(topo: NetworkTopology, opts: DiagramOptions) -> str:
                            f'paint-order="stroke">{escape(text)}</text>')
     for n in nodes:
         p = pos[n.id]
-        fill, line = TYPE_STYLE.get(n.device_type, TYPE_STYLE["unknown"])
+        fill, line, shape = node_visual(n)
         dash = "" if n.verified else ' stroke-dasharray="4 3"'
-        out.append(f'<g id={quoteattr("node-" + n.id)}><rect x="{p["x"]}" y="{p["y"]}" '
-                   f'width="{W}" height="{H}" rx="8" fill="{fill}" stroke="{line}" '
-                   f'stroke-width="1.5"{dash}/>')
+        if n.manual:
+            dash = ' stroke-dasharray="1.5 3"'
+        out.append(f'<g id={quoteattr("node-" + n.id)}>{_shape(shape, p["x"], p["y"])} '
+                   f'fill="{fill}" stroke="{line}" stroke-width="1.5"{dash}/>')
         for j, text in enumerate(node_label(n, opts)):
             weight = ' font-weight="bold"' if j == 0 else ""
             out.append(f'<text x="{p["x"] + W / 2}" y="{p["y"] + 18 + j * 14}" '

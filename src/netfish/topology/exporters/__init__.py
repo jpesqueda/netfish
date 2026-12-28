@@ -10,14 +10,18 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import importlib.util
 import re
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ...exceptions import NetfishError
 from ..models import NetworkTopology
 from .common import DiagramOptions
+
+if TYPE_CHECKING:
+    from ..workspace import Workspace
 
 FORMATS = ("html", "vsdx", "drawio", "json", "graphml", "svg", "xlsx", "png")
 EXTENSIONS = {"html": ".html", "vsdx": ".vsdx", "drawio": ".drawio", "json": ".json",
@@ -30,7 +34,9 @@ class ExportError(NetfishError):
     """An export format could not be written."""
 
 
-def parse_formats(value: str | Iterable[str] | None) -> list[str]:
+def parse_formats(value: str | Iterable[str] | None, *, workbook: bool = False) -> list[str]:
+    """``workbook``: ``all`` also means Excel, when openpyxl is installed."""
+    skip = {"png"} if workbook and importlib.util.find_spec("openpyxl") else {"png", "xlsx"}
     items = value.split(",") if isinstance(value, str) else list(value or ["html"])
     out: list[str] = []
     for raw in items:
@@ -38,7 +44,7 @@ def parse_formats(value: str | Iterable[str] | None) -> list[str]:
         if not f:
             continue
         if f == "all":
-            out += [x for x in FORMATS if x not in ("png", "xlsx") and x not in out]
+            out += [x for x in FORMATS if x not in skip and x not in out]
             continue
         if f not in FORMATS:
             raise ExportError(f"unknown diagram format {raw!r}; use {', '.join(FORMATS)}")
@@ -150,5 +156,42 @@ def export(topo: NetworkTopology, formats: Iterable[str], outdir: str | Path,
     return written
 
 
+def export_workspace(ws: Workspace, formats: Iterable[str], outdir: str | Path,
+                     name: str = "Network_Topology", opts: DiagramOptions | None = None, *,
+                     scope: str = "visible", redact: bool = False, **selection: Any
+                     ) -> tuple[dict[str, Path], dict[str, NetworkTopology]]:
+    """Export the edited topology: (format -> file, format -> what the file contains).
+
+    ``selection`` goes to :meth:`Workspace.export_topology` (``view``, ``selected``,
+    ``include``, ``exclude``, ``include_excluded``). Each format is computed on its own,
+    because devices can be excluded from single formats.
+    """
+    opts = dataclasses.replace(opts or DiagramOptions(title=ws.data["title"]), all_devices=True)
+    written: dict[str, Path] = {}
+    topos: dict[str, NetworkTopology] = {}
+    for fmt in parse_formats(list(formats)):
+        topo = ws.export_topology(scope, fmt=fmt, **selection)
+        topo.layouts = {}  # positions of the workspace, not of an earlier layout
+        used = opts
+        if opts.group_by is None and topo.groups():
+            used = dataclasses.replace(opts, group_by="group")
+        if fmt == "xlsx" and not redact:  # audit sheets would defeat the redaction
+            from . import xlsx
+
+            path = Path(outdir) / f"{name}{EXTENSIONS[fmt]}"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            written[fmt] = xlsx.export(topo, path, used, ws, scope)
+        else:
+            written |= export(topo, [fmt], outdir, name, used, redact=redact)
+        if fmt == "vsdx":
+            from .visio import validate_vsdx
+
+            check = validate_vsdx(written[fmt])
+            if not check["ok"]:
+                raise ExportError("VSDX structural check failed: " + "; ".join(check["errors"]))
+        topos[fmt] = topo
+    return written, topos
+
+
 __all__ = ["ALIASES", "EXTENSIONS", "FORMATS", "DiagramOptions", "ExportError", "export",
-           "parse_formats", "redacted"]
+           "export_workspace", "parse_formats", "redacted"]

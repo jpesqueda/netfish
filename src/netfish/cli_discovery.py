@@ -134,7 +134,9 @@ def _targets(devices: Sequence[Any]) -> list[Any]:
 def _credentials(devices: Sequence[Any], username: str | None, password: str | None) -> Any:
     from .discovery import Credentials
 
-    if username or password:
+    own = any((getattr(getattr(d, "spec", None), "credentials", None) or {}).get("default")
+              for d in devices)
+    if (username or password) and not own:
         return Credentials(username, password, os.environ.get("NETFISH_ENABLE_PASSWORD"))
     for dev in devices:  # testbed: the default credential of the first device
         cred = dev._credentials("default") if hasattr(dev, "_credentials") else {}
@@ -144,6 +146,19 @@ def _credentials(devices: Sequence[Any], username: str | None, password: str | N
             return Credentials(cred.get("username"), reveal(cred.get("password")),
                                reveal(cred.get("enable_password")))
     return Credentials()
+
+
+def _by_credential(devices: Sequence[Any]) -> list[list[Any]]:
+    """Devices grouped by the credential they use (compared without reading secrets)."""
+    groups: dict[str, list[Any]] = {}
+    keys: list[Any] = []
+    for dev in devices:
+        spec = getattr(dev, "spec", None)
+        cred = (getattr(spec, "credentials", None) or {}).get("default")
+        if cred is not None and cred not in keys:
+            keys.append(cred)
+        groups.setdefault("shared" if cred is None else str(keys.index(cred)), []).append(dev)
+    return list(groups.values())
 
 
 def _session_factory(conn_timeout: float, settings: Mapping[str, Any] | None = None) -> Any:
@@ -180,15 +195,21 @@ def resolve_devices(devices: Sequence[Any], *, username: str | None, password: s
     pending = [d for d in devices if (d.os or "").lower() in AUTO_PLATFORMS]
     if not pending:
         return list(devices)
-    engine = DiscoveryEngine(
-        _credentials(pending, username, password), platform=platform, cache=_cache(args),
-        use_cache=not getattr(args, "no_cache", False),
-        refresh=bool(getattr(args, "refresh", False)), pre_platforms=pre_platforms,
-        conn_timeout=conn_timeout, session_factory=_session_factory(conn_timeout),
-        detector=detector, capabilities=False, workers=workers)
     print(f"    Detecting the platform of {len(pending)} device(s)...")
-    results = engine.run(_targets(pending), full=False)
-    for dev, res in zip(pending, results, strict=True):
+    results: list[Any] = []
+    pairs: list[tuple[Any, Any, Any]] = []
+    # one engine per credential: a password is never tried on a device it is not for
+    for group in _by_credential(pending):
+        engine = DiscoveryEngine(
+            _credentials(group, username, password), platform=platform, cache=_cache(args),
+            use_cache=not getattr(args, "no_cache", False),
+            refresh=bool(getattr(args, "refresh", False)), pre_platforms=pre_platforms,
+            conn_timeout=conn_timeout, session_factory=_session_factory(conn_timeout),
+            detector=detector, capabilities=False, workers=workers)
+        found = engine.run(_targets(group), full=False)
+        results += found
+        pairs += [(d, r, engine) for d, r in zip(group, found, strict=True)]
+    for dev, res, engine in pairs:
         dev.discovery = res.summary()
         log.info("%s: discovery %s platform=%s method=%s driver=%s score=%s %s", dev.name,
                  res.status.value, res.platform, res.method, res.driver, res.score,
