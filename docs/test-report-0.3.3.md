@@ -22,7 +22,8 @@ menu has new entries ([migration-0.3.3.md](migration-0.3.3.md)).
 | Integration | tested | CLI and menu to files; the same topology and filters in the Python and JavaScript models (Node); editor files read back with the Python validators and openpyxl |
 | Mock | tested | live discovery, selective and recursive rounds, update: with the offline lab instead of SSH |
 | Browser | tested: Chrome, headless, Linux | 500 devices: bulk hide / remove / undo, dialogs, new device, save, reopen, five exports, drag; no console error, no network request |
-| Browser: Edge, Firefox, Windows | **pending** | the CI job `topology-editor` runs Chrome on Windows |
+| Browser: Chrome on Windows | tested in the CI | job `topology-editor`: the same tests |
+| Browser: Edge, Firefox | **pending** | |
 | Real devices | **pending** | SSH to real hardware or CML / EVE-NG |
 | Microsoft Visio | **pending** | structure checked by `validate_vsdx`; drawn by LibreOffice Draw (page 1 of the CLI and editor files looked correct) |
 | draw.io application | **pending** | XML, cells and edge ends checked |

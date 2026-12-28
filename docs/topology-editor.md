@@ -79,5 +79,5 @@ request. An imported file is checked field by field before it is used.
 
 ## Tested
 
-Chrome (headless, Linux) with 500 devices: see
-[test-report-0.3.3.md](test-report-0.3.3.md). Edge and Firefox on Windows are pending.
+Chrome (headless, Windows and Linux) with 500 devices: see
+[test-report-0.3.3.md](test-report-0.3.3.md). Edge and Firefox are pending.

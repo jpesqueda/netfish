@@ -3,7 +3,7 @@
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
-## [0.3.3] - Unreleased
+## [0.3.3] - 2026-12-28
 
 **Netfish v0.3.3 — Hybrid Network Discovery & Interactive Topology Editor.** Backwards
 compatible with 0.3.2 snapshots and topology files; behavior changes are listed in
