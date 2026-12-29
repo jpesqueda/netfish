@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import types
 from typing import Any
@@ -26,12 +27,15 @@ class FakeNetmiko:
     def __init__(self, **params: Any) -> None:
         self.params = params
         self.alive = True
+        self.base_prompt = "Switch4"
+        self.command_calls: list[tuple[str, dict[str, Any]]] = []
         FakeNetmiko.instances.append(self)
 
     def is_alive(self) -> bool:
         return self.alive
 
     def send_command(self, cmd: str, **kw: Any) -> str:
+        self.command_calls.append((cmd, kw))
         return f"netmiko:{cmd}"
 
     def send_config_set(self, lines: list[str], **kw: Any) -> str:
@@ -110,3 +114,52 @@ def test_unknown_os_needs_device_type() -> None:
     tb = load_testbed({"devices": {"X": {"os": "raro", "connections": {"cli": {"ip": "1.1.1.1"}}}}})
     with pytest.raises(DeviceConnectionError, match="device_type"):
         tb["X"].connect()
+
+
+@pytest.mark.parametrize("os_name,driver", [("ios", "cisco_ios"), ("iosxe", "cisco_xe")])
+def test_ios_stable_show_prompt(os_name: str, driver: str) -> None:
+    from netfish.connectors.netmiko_backend import NetmikoBackend
+
+    backend = NetmikoBackend(os=os_name, host="192.0.2.4", port=22,
+                             credentials={"username": "u", "password": "pw"}, settings={})
+    backend.connect()
+    conn = backend._conn
+    assert conn.params["device_type"] == driver
+    for cmd in ("show version", "show interfaces status", "show ip route"):
+        assert backend.send_command(cmd, read_timeout=20) == f"netmiko:{cmd}"
+        _, kwargs = conn.command_calls[-1]
+        assert kwargs["auto_find_prompt"] is False
+        assert kwargs["read_timeout"] == 20
+        assert re.search(kwargs["expect_string"], "output\nSwitch4#")
+        assert re.search(kwargs["expect_string"], "Switch4>")
+        assert not re.search(kwargs["expect_string"], "^@")
+        assert not re.search(kwargs["expect_string"], "some text Switch4#")
+    backend.send_command("show clock", expect_string=r"custom#")
+    assert conn.command_calls[-1][1] == {"expect_string": r"custom#"}
+    backend.send_command("show clock", auto_find_prompt=True)
+    assert conn.command_calls[-1][1] == {"auto_find_prompt": True}
+    backend.send_command("ping 192.0.2.1")
+    assert conn.command_calls[-1][1] == {}
+    conn.base_prompt = "^@"
+    backend.send_command("show clock")
+    assert conn.command_calls[-1][1] == {}
+    conn.base_prompt = "Switch4.example"
+    backend.send_command("show clock")
+    pattern = conn.command_calls[-1][1]["expect_string"]
+    assert re.search(pattern, "Switch4.example#")
+    assert not re.search(pattern, "Switch4Xexample#")
+    conn.base_prompt = "abcdefghijklmnop"
+    backend.send_command("show clock")
+    assert re.search(conn.command_calls[-1][1]["expect_string"], "abcdefghijklmnop-long#")
+    backend.disconnect()
+
+
+def test_non_ios_prompt_unchanged() -> None:
+    from netfish.connectors.netmiko_backend import NetmikoBackend
+
+    backend = NetmikoBackend(os="eos", host="192.0.2.5", port=22,
+                             credentials={"username": "u", "password": "pw"}, settings={})
+    backend.connect()
+    backend.send_command("show version", read_timeout=20)
+    assert backend._conn.command_calls[-1][1] == {"read_timeout": 20}
+    backend.disconnect()
