@@ -35,7 +35,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from .models import ROLES, NetworkTopology
+from .models import ROLES, LinkStatus, NetworkTopology
 
 SWITCHES = ("switch", "l3-switch")
 _TYPE_ROLE = {"firewall": "firewall", "load-balancer": "load-balancer",
@@ -145,6 +145,23 @@ def _detect(topo: NetworkTopology, overrides: Mapping[str, Any]) -> None:
     access = {s for s in switches - fixed
               if (ports := _access_ports(topo.nodes[s])) > 0 and topo.nodes[s].verified
               and (len(sw_nb[s]) < 3 or ports >= 3 * len(sw_nb[s]))}
+    # An access switch can have no attached clients yet (e.g. a lab). Its
+    # confirmed trunk uplinks to one or two routed switches are still evidence
+    # of an edge role. Do not infer from a hostname or management IP alone.
+    trunk_uplinks: dict[str, set[str]] = {}
+    for link in topo.physical_links():
+        if link.status is not LinkStatus.CONFIRMED:
+            continue
+        for local, remote in ((link.a, link.b), (link.b, link.a)):
+            if local.mode == "trunk" and remote.mode == "trunk":
+                trunk_uplinks.setdefault(local.device, set()).add(remote.device)
+    trunk_edge = {s for s in switches - fixed if topo.nodes[s].verified
+                  and topo.nodes[s].device_type == "switch"
+                  and 1 <= len(sw_nb[s]) <= 2
+                  and sw_nb[s] <= trunk_uplinks.get(s, set())
+                  and all(topo.nodes[n].device_type == "l3-switch" and
+                          topo.nodes[n].verified for n in sw_nb[s])}
+    access |= trunk_edge
     # discovered switches only seen as a leaf of the switched graph
     access |= {s for s in switches - fixed if not topo.nodes[s].verified
                and len(sw_nb[s]) == 1 and not any(topo.nodes[x].role == "access"
@@ -153,8 +170,11 @@ def _detect(topo: NetworkTopology, overrides: Mapping[str, Any]) -> None:
     upper = {x for s in access for x in sw_nb[s]} - access - fixed
     above = {x for s in upper for x in sw_nb[s]} - access - upper - fixed
     for s in sorted(access):
-        _set(topo, s, "access", f"{_access_ports(topo.nodes[s])} access port(s) up"
-             if topo.nodes[s].verified else "edge switch of the observed topology")
+        evidence = ("confirmed trunk uplinks to routed switches"
+                    if s in trunk_edge and not _access_ports(topo.nodes[s])
+                    else f"{_access_ports(topo.nodes[s])} access port(s) up"
+                    if topo.nodes[s].verified else "edge switch of the observed topology")
+        _set(topo, s, "access", evidence)
     if above:
         for s in sorted(upper):
             _set(topo, s, "distribution", "connects access switches to the switches above")

@@ -55,13 +55,13 @@ class ShowVersion(BaseParser):
     _XE = re.compile(r"^Cisco IOS[ -]XE Software,\s+Version\s+(?P<v>\S+)")
     _IOS = re.compile(
         r"^Cisco IOS Software(?: \[\S+\])?,\s+(?P<platform>.+?)\s+Software\s+"
-        r"\((?P<image_id>[^)]+)\),\s+Version\s+(?P<version>[^,\s]+)"
+        r"\((?P<image_id>[^)]+)\),\s+(?:Experimental\s+)?Version\s+(?P<version>[^,\s]+)"
     )
     _UPTIME = re.compile(r"^(?P<host>\S+)\s+uptime is\s+(?P<uptime>.+)$")
     _IMAGE = re.compile(r'^System image file is "(?P<image>[^"]+)"')
     _RELOAD = re.compile(r"^Last reload reason:\s+(?P<reason>.+)$")
     _CHASSIS = re.compile(
-        r"^cisco\s+(?P<chassis>\S+)\s+(?:\((?P<proc>[^)]+)\)\s+)?processor.*?with\s+"
+        r"^cisco\s+(?P<chassis>\S+)\s+(?:\((?P<proc>[^)]*)\)\s+)?processor.*?with\s+"
         r"(?P<mem>\d+K)(?:/\d+K)? bytes of memory", re.IGNORECASE
     )
     _SN = re.compile(r"^Processor board ID\s+(?P<sn>\S+)")
@@ -145,6 +145,10 @@ class ShowVersion(BaseParser):
                 for key, value in top.items():
                     members[current].setdefault(key, value)
             v["switch_num"] = members
+        # IOSv L2 reports the same generic "Cisco IOSv () processor" as
+        # the router. The software image, not that line, identifies the switch.
+        if re.match(r"^vios[_-]?l2(?:-|$)", v.get("image_id", ""), re.IGNORECASE):
+            v["chassis"] = "IOSvL2"
         chassis = v.get("chassis", "")
         if chassis:
             v["rtr_type"] = chassis.split("-")[0] if "-" in chassis else chassis

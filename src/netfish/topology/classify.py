@@ -139,6 +139,7 @@ RULES: tuple[Rule, ...] = (
     _r(r"Cisco IP Phone|\bCP-\d{4}", "ip-phone", "Cisco IP Phone"),
     _r(r"CIVS-IPC|Cisco.*IP Camera", "camera", "Cisco Video Surveillance"),
     # --- Cisco switches
+    _r(r"\b(?:IOSv|VIOS)[_-]?L2\b", "switch", "IOSvL2", "Cisco", "ios"),
     _r(r"\bC9200", "switch", "Catalyst 9200", "Cisco", "iosxe"),
     _r(r"\bC9300", "switch", "Catalyst 9300", "Cisco", "iosxe"),
     _r(r"\bC94\d\d", "switch", "Catalyst 9400", "Cisco", "iosxe"),

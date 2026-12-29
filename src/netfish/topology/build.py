@@ -266,8 +266,14 @@ def _node_from_input(dev: DeviceInput) -> DeviceNode:
     stack = [{"member": str(k), **{kk: vv for kk, vv in (v or {}).items()
                                     if kk in ("role", "state", "priority", "hw_version", "mac")}}
              for k, v in sorted(((f.get("stack") or {}).get("members") or {}).items())]
-    routed = any(v.get("ipv4") and not str(k).lower().startswith(("loopback", "mgmt"))
-                 and "GigabitEthernet0/0" not in k for k, v in ifs.items())
+    # A lone management SVI (or loopback) does not turn an access switch
+    # into a routing switch. Use routed ports, or active routing evidence.
+    routed = any(v.get("ipv4") and not str(k).lower().startswith(
+                 ("loopback", "mgmt", "management", "vlan", "bdi", "bvi"))
+                 and v.get("mode") not in ("access", "trunk")
+                 # Gi0/0 is commonly used for management on virtual/physical switches.
+                 and (k != "GigabitEthernet0/0" or v.get("mode") == "routed")
+                 for k, v in ifs.items())
     cls = classify(Evidence(model=model, os=os_name, hostname=str(hostname)))
     dtype = device_type_for(cls.category, (),
                             routed or any(f.get(x) for x in ("ospf", "bgp", "eigrp")))
