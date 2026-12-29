@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -96,8 +97,33 @@ class NetmikoBackend(Backend):
             raise NotConnectedError("No hay conexión abierta; llama a device.connect()")
         return self._conn
 
+    def _show_prompt(self, conn: Any) -> str | None:
+        """Use the login-time IOS prompt instead of probing before every show.
+
+        IOSv can return a transient ^@ while Netmiko probes for a prompt.
+        Restrict the workaround to Cisco IOS/IOS-XE and validated hostnames.
+        Netmiko's Cisco IOS driver truncates base_prompt to 16 characters
+        for config mode; permit the remainder of a hostname in exec mode.
+        """
+        driver = self.settings.get("device_type") or OS_TO_NETMIKO.get(self.os)
+        if self.os not in {"ios", "iosxe"} or driver not in {"cisco_ios", "cisco_xe"}:
+            return None
+        base = getattr(conn, "base_prompt", None)
+        if not isinstance(base, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}", base):
+            return None
+        suffix = r"[A-Za-z0-9_.-]{0,47}" if len(base) == 16 else ""
+        return rf"(?m)^{re.escape(base)}{suffix}[>#][ \t]*\r?$"
+
     def send_command(self, command: str, **kwargs: Any) -> str:
         conn = self._require()
+        # Preserve caller-specified patterns, interactive commands and other vendors.
+        words = command.split()
+        if (words and words[0].lower() == "show"
+                and "expect_string" not in kwargs and "auto_find_prompt" not in kwargs):
+            pattern = self._show_prompt(conn)
+            if pattern is not None:
+                kwargs["expect_string"] = pattern
+                kwargs["auto_find_prompt"] = False
         try:
             return str(conn.send_command(command, **kwargs))
         except Exception as exc:
