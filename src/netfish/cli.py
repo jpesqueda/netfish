@@ -372,7 +372,7 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: C901
 
         return _reparse_cmd(args)
 
-    if args.cmd in ("pre", "post", "compare", "validate", "report", "golden"):
+    if args.cmd in ("snapshot", "pre", "post", "compare", "validate", "report", "golden"):
         from . import cli_activity
 
         return cli_activity.dispatch(args)

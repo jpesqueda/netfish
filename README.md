@@ -152,7 +152,10 @@ netfish topology export --workspace HQ -F vsdx,drawio,xlsx
 - **Health** ([docs/health-check.md](docs/health-check.md)): `netfish health` live or
   `--snapshot`, with a transparent score; missing data is never a pass.
 - **Interactive mode** ([docs/interactive-mode.md](docs/interactive-mode.md)): run `netfish`
-  (or `nf`) on a terminal for menus that drive the same commands.
+  (or `nf`) on a terminal for four focused workflows: Create Snapshot, Compare
+  Snapshots, Network Diagrams & Topology and Parser Tools. Standalone captures
+  use `netfish snapshot --label PRE|POST|GOLDEN|CUSTOM`; existing CLI commands
+  remain available for automated scripts.
 - **HTML report v2** ([docs/html-reports.md](docs/html-reports.md)): activity tree, filters,
   search, side-by-side diffs, dark mode, still one offline file.
 - **Reliability**: validation coverage with reason codes, strict PRE/POST compatibility
