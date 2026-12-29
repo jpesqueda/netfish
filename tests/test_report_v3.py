@@ -70,3 +70,68 @@ def test_command_assurance_and_legacy_agree():
     bad = compare(pre, snap(LACP_POST.replace("547 522 0 0 0 0 0", "547 522 0 0 0 0 3")), verify=False)
     assert bad.command_diffs["SW1"][cmd]
     assert bad.command_assurance.results[0].status.value == "CHANGE"
+
+
+def test_skipped_plan_does_not_override_captured_cdp():
+    from netfish.assurance.commands import compare_commands
+    from netfish.parsing import get_selector
+    from netfish.snapshot import DeviceCapture, ItemCapture, Snapshot
+
+    cmd = "show cdp neighbors detail"
+    raw = ("Device ID: Switch3.lab.local\n"
+           "Platform: Cisco, Capabilities: Router Switch IGMP\n"
+           "Interface: GigabitEthernet0/3, Port ID (outgoing port): GigabitEthernet2/1\n"
+           "Holdtime : 134 sec\n"
+           "Native VLAN: 999\n")
+
+    def snap(output):
+        parsed = get_selector().parse("ios", cmd, output)
+        assert parsed.status.has_data
+        return Snapshot(
+            commands={"SW10": {cmd: output}},
+            captures={"SW10": DeviceCapture(name="SW10", os="ios",
+                                            commands={cmd: ItemCapture()})},
+            plans={"SW10": {"items": [{"command": cmd, "status": "SKIPPED"}]}},
+            parsing={"SW10": {cmd: parsed.to_dict()}},
+            parsed={"SW10": {cmd: parsed.data}})
+
+    pre = snap(raw)
+    post = snap(raw.replace("134 sec", "140 sec"))
+    [result] = compare_commands(pre, post).results
+    assert result.execution == {"pre": "SUCCESS", "post": "SUCCESS"}
+    assert result.method == "STRUCTURED"
+    assert result.status.value == "PASS"
+    assert result.validation_status == "VERIFIED"
+    assert any("collection plan SKIPPED" in w for w in result.warnings)
+    assert pre.plans["SW10"]["items"][0]["status"] == "SKIPPED"
+
+    [changed] = compare_commands(pre, snap(raw.replace("999", "100"))).results
+    assert changed.status.value == "CHANGE"
+
+
+def test_skipped_plan_raw_and_missing_evidence():
+    from netfish.assurance.commands import compare_commands
+    from netfish.snapshot import DeviceCapture, ItemCapture, Snapshot
+    from netfish.status import CaptureStatus
+
+    cmd = "show lacp counters"
+
+    def snap(raw, status=CaptureStatus.SUCCESS, plan_status="SKIPPED"):
+        return Snapshot(
+            commands={"SW1": {cmd: raw}} if raw is not None else {},
+            captures={"SW1": DeviceCapture(name="SW1", os="ios",
+                                           commands={cmd: ItemCapture(status=status)})},
+            plans={"SW1": {"items": [{"command": cmd, "status": plan_status}]}})
+
+    [ok] = compare_commands(snap(LACP), snap(LACP_POST)).results
+    assert ok.status.value == "PASS"
+    assert ok.method == "RAW"
+    for failed in (snap(None), snap(None, CaptureStatus.TIMEOUT, "SUCCESS"),
+                   snap(LACP_POST, CaptureStatus.TIMEOUT, "SUCCESS")):
+        [missing] = compare_commands(snap(LACP), failed).results
+        assert missing.status.value == "UNVERIFIED"
+        assert missing.method == "NONE"
+    [unsupported] = compare_commands(
+        snap(None, CaptureStatus.COMMAND_NOT_SUPPORTED),
+        snap(None, CaptureStatus.COMMAND_NOT_SUPPORTED)).results
+    assert unsupported.status.value == "NOT_APPLICABLE"

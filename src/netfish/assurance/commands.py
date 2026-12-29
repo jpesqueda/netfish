@@ -47,7 +47,7 @@ S = SemanticStatus
 STRUCTURED, RAW, CONFIG, NONE = "STRUCTURED", "RAW", "CONFIG", "NONE"
 #: parser statuses whose data can be compared as a model
 _MODEL = ("PARSED", "VALID_EMPTY", "PARTIALLY_PARSED")
-_UNSUPPORTED = ("UNSUPPORTED", "NOT_APPLICABLE", "SKIPPED")
+_UNSUPPORTED = ("UNSUPPORTED", "COMMAND_NOT_SUPPORTED", "NOT_APPLICABLE")
 #: field values meaning "healthy" for the generic state heuristic
 _GOOD = {"up", "connected", "ok", "ready", "active", "full", "bndl", "yes", "true", "auth",
          "synchronized", "established", "in use", "forwarding", "fwd"}
@@ -319,11 +319,21 @@ def _side(snap: Snapshot, dev: str, cmd: str, platform: str
     """
     rec = snap.records().get(dev)
     if rec is not None and cmd in rec.commands:
-        return (_exec_status(snap, dev, cmd), snap.commands.get(dev, {}).get(cmd, ""),
-                _parser_info(snap, dev, cmd), snap.parsed.get(dev, {}).get(cmd), None)
+        item_cap = rec.commands[cmd]
+        outputs = snap.commands.get(dev, {})
+        # The capture records the actual execution. A stale or skipped plan item
+        # must not override a successful collection, nor turn a failed one green.
+        status = item_cap.status.value
+        if item_cap.ok and cmd not in outputs:
+            status = "MISSING_DATA"
+        plan_status = _plan_status(snap, dev, cmd)
+        note = (f"collection plan {plan_status}; actual capture {status} used"
+                if plan_status and plan_status != status else None)
+        return (status, outputs.get(cmd, ""), _parser_info(snap, dev, cmd),
+                snap.parsed.get(dev, {}).get(cmd), note)
     raw = snap.raw.get(dev, {}).get(cmd)
     if raw is None:
-        st = _exec_status(snap, dev, cmd) if rec is not None else None
+        st = _plan_status(snap, dev, cmd) if rec is not None else None
         return (st if st and st != "SUCCESS" else None), "", {}, None, None
     from ..parsing import get_selector
 
@@ -335,18 +345,14 @@ def _side(snap: Snapshot, dev: str, cmd: str, platform: str
             "reused from learn-feature evidence and parsed at comparison time")
 
 
-def _exec_status(snap: Snapshot, dev: str, cmd: str) -> str | None:
-    """Detailed command status (plan item first, capture status otherwise)."""
+def _plan_status(snap: Snapshot, dev: str, cmd: str) -> str | None:
+    """Plan status is advisory; actual capture status takes precedence."""
     for item in (snap.plans.get(dev) or {}).get("items") or ():
         if cmd in (item.get("requested") or ()) or item.get("command") == cmd:
             st = item.get("status") or item.get("decision")
             if st:
                 return "SUCCESS" if st == "RUN" else str(st)
-    rec = snap.records().get(dev)
-    if rec is None or cmd not in rec.commands:
-        return None
-    item_cap = rec.commands[cmd]
-    return "SUCCESS" if item_cap.ok else item_cap.status.value
+    return None
 
 
 def _parser_info(snap: Snapshot, dev: str, cmd: str) -> dict[str, Any]:
