@@ -47,13 +47,13 @@ def test_collection_argv(mode, tmp_path, monkeypatch):
         return 0
     monkeypatch.setattr("netfish.cli.main", fake)
     ui, out = scripted(["1", "1", "192.0.2.1", "admin", mode, str(commands),
-                         "y", str(tmp_path), "1", "1", "q"])
+                         "y", "CHG123", str(tmp_path), "1", "1", "q"])
     assert run(ui) == 0
     argv = seen[0]
     assert argv[0] == "snapshot" and "--label" in argv and "PRE" in argv
     assert ("--no-auto-learn" in argv) == (mode == "1")
     assert ("-f" in argv) == (mode == "2")
-    assert "--platform" not in argv and "--change" not in argv
+    assert "--platform" not in argv and argv[argv.index("--change") + 1] == "CHG123"
     assert "secret" not in argv and "secret" not in out.getvalue()
 
 

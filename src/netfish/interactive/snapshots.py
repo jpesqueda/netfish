@@ -39,6 +39,9 @@ def _collect_options(ui: UI, workers: int, choice: str) -> bool:
             if command_file is not None and not read_command_file(command_file):
                 raise ValueError("Command file is empty")
             backup = ui.confirm("Configuration backup")
+            change = ui.ask("Change ID (optional)")
+            if change:
+                validate_change_id(change)
             output = ui.path("Output directory", ".", must_exist=False)
             raw = ui.ask("Snapshot label [1=PRE, 2=POST, 3=GOLDEN, CUSTOM]", "timestamp")
             label = {"1": "PRE", "2": "POST", "3": "GOLDEN"}.get(raw, raw)
@@ -53,7 +56,7 @@ def _collect_options(ui: UI, workers: int, choice: str) -> bool:
                    ("Collection mode", "Custom Commands" if mode == "1" else "Default mode"),
                    ("Commands file", command_file or "-"),
                    ("Configuration backup", "Enable" if backup else "Disable"),
-                   ("Output", output), ("Workers", workers), ("Label", label)])
+                   ("Change ID", change or "-"), ("Output", output), ("Workers", workers), ("Label", label)])
             try:
                 action = ui.menu(TITLE, [("1", "Execute"), ("2", "Modify Options")],
                                  subtitle="Confirm & Run")
@@ -63,6 +66,8 @@ def _collect_options(ui: UI, workers: int, choice: str) -> bool:
                 return False
             argv = ["snapshot", *source, "-u", username, "-o", str(output),
                     "--label", label, "-w", str(workers)]
+            if change:
+                argv += ["--change", change]
             argv += ["--no-auto-learn"] if mode == "1" else ["-f", "interface", "platform"]
             if command_file is not None:
                 argv += ["-cf", str(command_file)]

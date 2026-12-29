@@ -1729,9 +1729,16 @@ def compare(
                 continue  # saved as evidence, never diffed
             ib, ia = pb.commands.get(cmd), pa.commands.get(cmd)
             if ib is not None and ia is not None and ib.ok and ia.ok:
+                from .rawnorm import normalize_raw_pair
+
+                command_policy = getattr(assurance_policy, "commands", None)
+                rules = {k.lower(): v for k, v in (getattr(command_policy, "raw_rules", {})
+                         or {}).items()}.get(cmd.lower(), [])
+                left, right, _ = normalize_raw_pair(
+                    b.commands.get(dev, {}).get(cmd, ""), a.commands.get(dev, {}).get(cmd, ""),
+                    command=cmd, platform=pa.os or pb.os, rules=rules)
                 report.command_diffs.setdefault(dev, {})[cmd] = text_diff(
-                    b.commands.get(dev, {}).get(cmd, ""),
-                    a.commands.get(dev, {}).get(cmd, ""), ignore=ignore_lines)
+                    left, right, ignore=ignore_lines)
             else:
                 report.issues.extend(_side_issues(dev, "command", cmd, ib, ia))
     if report.compared == 0 and not report.issues:
@@ -1748,4 +1755,14 @@ def compare(
 
         report.command_assurance = compare_commands(
             b, a, policy=getattr(assurance_policy, "commands", None))
+        # Verified structured results know which fields are telemetry; do not count
+        # a normal counter increment again as a raw text change. Raw evidence remains
+        # in the snapshots. Do not suppress partially parsed or unverified diffs.
+        for result in report.command_assurance.results:
+            if (result.method == "STRUCTURED" and result.validation_status == "VERIFIED"
+                    and result.status.value == "PASS"
+                    and (result.counts["dynamic"] or result.counts["counter_changes"])
+                    and result.command in
+                    report.command_diffs.get(result.device, {})):
+                report.command_diffs[result.device][result.command] = DiffResult()
     return report

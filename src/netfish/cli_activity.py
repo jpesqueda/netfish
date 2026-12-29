@@ -887,13 +887,16 @@ def _collect(args: argparse.Namespace) -> int:
         from .assurance.activity import validate_change_id
 
         label = validate_change_id(args.label)
-        if args.change or args.resume or args.retry_failed or args.profile:
-            raise TestbedError("snapshot uses labels, not --change, --profile, --resume or --retry-failed")
+        if args.resume or args.retry_failed or args.profile:
+            raise TestbedError("snapshot uses labels, not --profile, --resume or --retry-failed")
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
         folder_label = "snapshot" if label.lower() == "timestamp" else label
         if label.lower() == "timestamp":
             label = stamp
-        target = Path(args.output) / "snapshots" / f"{folder_label}_{stamp}"
+        if args.change:
+            validate_change_id(args.change)
+        root = Path(args.output) / args.change if args.change else Path(args.output)
+        target = root / "snapshots" / f"{folder_label}_{stamp}"
     else:
         label = phase
     activity = _activity(args.output, args.change)
@@ -1005,7 +1008,7 @@ def _collect(args: argparse.Namespace) -> int:
     n_commands = len(set(commands) | {c.command for p in plats for c in
                                       (profile.commands_for(p) if profile else [])})
     do_backup = bool(args.backup or (profile and profile.backup))
-    _kv(([("Label", label)] if standalone else [("Change ID", args.change or "-"),
+    _kv(([("Label", label), ("Change ID", args.change or "-")] if standalone else [("Change ID", args.change or "-"),
          ("Profile", profile.name if profile else "-")]) + [
          ("Devices", len(all_devices)), ("Features", ", ".join(all_features) or "-"),
          ("Commands", f"{n_commands} requested" + (f" ({', '.join(plats)})" if plats else "")),
@@ -1219,7 +1222,7 @@ def _write_report(post_dir: Path, pre_dir: Path | None, activity: Any, formats: 
     validation = _find_validation(validation_path, activity, post.snapshot_id)
     report = build_report(post, pre=pre, comparison=comparison, validation=validation,
                           post_path=post_dir, pre_path=pre_dir, title=title,
-                          redaction=redaction)  # type: ignore[arg-type]
+                          redaction=redaction, include_legacy_views=("json" in formats or pre is None))  # type: ignore[arg-type]
     dest = dest or (activity.root / "Reports" if activity is not None else Path("."))
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     files = write_reports(report, dest, formats, stem=f"report_{stamp}")

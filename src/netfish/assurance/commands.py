@@ -215,13 +215,15 @@ class CommandComparison:
     counts: Counter[str] = field(default_factory=Counter)
     objects: list[ObjectChange] = field(default_factory=list)
     raw_diff: list[str] = field(default_factory=list)
+    telemetry: list[dict[str, Any]] = field(default_factory=list)
     config: list[dict[str, Any]] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     @property
     def changed(self) -> bool:
-        return bool(self.objects or self.raw_diff or self.config)
+        return bool(any(o.status is not S.PASS or o.expected for o in self.objects)
+                    or self.raw_diff or self.config)
 
     def to_dict(self) -> dict[str, Any]:
         return {"device": self.device, "command": self.command, "platform": self.platform,
@@ -231,6 +233,7 @@ class CommandComparison:
                 "counts": dict(self.counts),
                 "objects": [o.to_dict() for o in self.objects],
                 "raw_diff": list(self.raw_diff), "config": list(self.config),
+                "telemetry": list(self.telemetry),
                 "reasons": list(self.reasons), "warnings": list(self.warnings),
                 "changed": self.changed}
 
@@ -506,11 +509,12 @@ def _rollup(cc: CommandComparison) -> SemanticStatus:
 
 def _raw_compare(cc: CommandComparison, before: str, after: str, policy: CommandPolicy
                  ) -> None:
-    from ..rawnorm import normalize_raw
+    from ..rawnorm import normalize_raw_pair
 
     rules = {k.lower(): v for k, v in policy.raw_rules.items()}.get(cc.command.lower(), [])
-    a = normalize_raw(before, command=cc.command, rules=rules).split("\n")
-    b = normalize_raw(after, command=cc.command, rules=rules).split("\n")
+    left, right, cc.telemetry = normalize_raw_pair(before, after, command=cc.command,
+                                                     platform=cc.platform, rules=rules)
+    a, b = left.split("\n"), right.split("\n")
     diff = [ln for ln in difflib.unified_diff(a, b, "PRE", "POST", n=0, lineterm="")
             if not ln.startswith(("---", "+++"))]
     cc.raw_diff = diff[:MAX_RAW_DIFF_LINES]

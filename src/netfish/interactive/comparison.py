@@ -86,7 +86,7 @@ def compare_snapshots(ui: UI) -> None:
     result = compare(base, target, policy="golden" if mode == "2" else "activity")
     model = build_report(target, pre=base, comparison=result,
                          pre_path=base_path, post_path=target_path,
-                         title="Netfish Snapshot Comparison")
+                         title="Netfish Snapshot Comparison", include_legacy_views=False)
     for device in model["devices"]:
         name = device["device"]
         device["compared_items"] = (len(result.diffs.get(name, {})) +
@@ -99,7 +99,8 @@ def compare_snapshots(ui: UI) -> None:
     ui.line(f" Assurance: {model.get('assurance_status') or '-'}")
     try:
         action = ui.menu("Export report", [("1", "HTML Report"),
-                         ("2", "TXT / CSV Summary"), ("3", "Skip (console only)")])
+                         ("2", "TXT / CSV Summary"), ("3", "Skip (console only)"),
+                         ("4", "Excel Report")])
     except Back:
         return
     if action == "3":
@@ -107,6 +108,7 @@ def compare_snapshots(ui: UI) -> None:
     dest = Path("reports")
     stem = datetime.now().strftime("diff_%Y-%m-%d_%H%M%S_%f")
     files = (write_reports(model, dest, ["html"], stem=stem) if action == "1" else
+             write_reports(model, dest, ["xlsx"], stem=stem) if action == "4" else
              _export_summary(model, dest, stem))
     for path in files:
         ui.ok(f"Report saved: {path}")

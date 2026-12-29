@@ -118,7 +118,8 @@ def build_report(post: Snapshot, *, pre: Snapshot | None = None,
                  validation: Mapping[str, Any] | None = None,
                  post_path: Path | None = None, pre_path: Path | None = None,
                  title: str | None = None,
-                 redaction: RedactionMode = "redacted") -> dict[str, Any]:
+                 redaction: RedactionMode = "redacted",
+                 include_legacy_views: bool = True) -> dict[str, Any]:
     """The report model: plain JSON-compatible data, secrets masked.
 
     Every output format (console, JSON, HTML, Excel, JUnit) is rendered from
@@ -151,6 +152,10 @@ def build_report(post: Snapshot, *, pre: Snapshot | None = None,
             R.worst(statuses) in (R.PASS, R.SKIP, R.WARNING):
         statuses.append({"FAIL": R.FAIL, "UNVERIFIED": R.PARTIAL,
                          "WARNING": R.WARNING}[sem_status])
+    command_status = getattr(comparison, "command_status", None)
+    if validation is None and command_status in ("FAIL", "UNVERIFIED", "WARNING", "CHANGE"):
+        statuses.append({"FAIL": R.FAIL, "UNVERIFIED": R.PARTIAL,
+                         "WARNING": R.WARNING, "CHANGE": R.CHANGE}[command_status])
     status = R.worst(statuses)
     exit_code = worst_exit(*(_EXIT[s] for s in statuses))
     if validation is not None:
@@ -181,7 +186,7 @@ def build_report(post: Snapshot, *, pre: Snapshot | None = None,
         "identities": {**(pre.identities if pre is not None else {}), **post.identities},
         "redaction": redaction,
     }
-    report["tree"] = _tree(pre, post, comparison, report)
+    report["tree"] = _tree(pre, post, comparison, report, include_legacy_views=include_legacy_views)
     report["health"] = _health(post)
     report["assurance"] = _assurance(semantic)
     report["parser_coverage"] = _coverage(post)
@@ -248,7 +253,7 @@ def _unified(before: str, after: str, name: str) -> str:
 
 
 def _tree(pre: Snapshot | None, post: Snapshot, comp: ComparisonReport | None,
-          report: Mapping[str, Any]) -> list[dict[str, Any]]:
+          report: Mapping[str, Any], *, include_legacy_views: bool = True) -> list[dict[str, Any]]:
     results = list((report.get("validation") or {}).get("results") or [])
     changes = list((report.get("comparison") or {}).get("changes") or [])
     issues = list((report.get("comparison") or {}).get("issues") or [])
@@ -325,7 +330,7 @@ def _tree(pre: Snapshot | None, post: Snapshot, comp: ComparisonReport | None,
                                       qrec.commands.get(name) if qrec else None),
                 "pre": before, "post": after,
                 "evidence_only": name in (post.evidence_only or [])}
-            if before is not None and after is not None:
+            if include_legacy_views and before is not None and after is not None:
                 node["side_by_side"] = _side_by_side(before, after)
                 node["unified"] = _unified(before, after, name)
                 node["changed"] = before != after

@@ -95,6 +95,15 @@ class Activity:
                 except (OSError, ValueError):
                     taken = ""
                 found.append((str(taken), p))
+        # New label-based snapshots coexist with legacy activity folders.
+        if phase in ("pre", "post"):
+            for p in (self.root / "snapshots").glob("*/manifest.json"):
+                try:
+                    meta = json.loads(p.read_text(encoding="utf-8"))
+                    if str(meta.get("label", "")).lower() == phase:
+                        found.append((str(meta.get("taken_at", "")), p.parent))
+                except (OSError, ValueError, AttributeError):
+                    continue
         return [p for _, p in sorted(found, key=lambda t: (t[0], t[1].name))]
 
     def latest(self, phase: Phase) -> Path:

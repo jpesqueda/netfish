@@ -154,10 +154,14 @@ netfish topology export --workspace HQ -F vsdx,drawio,xlsx
 - **Interactive mode** ([docs/interactive-mode.md](docs/interactive-mode.md)): run `netfish`
   (or `nf`) on a terminal for four focused workflows: Create Snapshot, Compare
   Snapshots, Network Diagrams & Topology and Parser Tools. Standalone captures
-  use `netfish snapshot --label PRE|POST|GOLDEN|CUSTOM`; existing CLI commands
+  use `netfish snapshot --label PRE|POST|GOLDEN|CUSTOM` with optional `--change CHG123`
+  (stored as metadata and under `CHG123/snapshots/`); existing CLI commands
   remain available for automated scripts.
-- **HTML report v2** ([docs/html-reports.md](docs/html-reports.md)): activity tree, filters,
-  search, side-by-side diffs, dark mode, still one offline file.
+- **HTML report V3**: enterprise PRE/POST workspace with Overview, Devices, Command Matrix,
+  Findings and Comparison; paginated tables, search and offline Excel export. RAW and
+  parsed values remain evidence; normal IOS LACP packet increments and EtherChannel
+  age ticks are not counted as changes. Error increments, resets and state changes
+  remain visible. POST-only reports retain the legacy view.
 - **Reliability**: validation coverage with reason codes, strict PRE/POST compatibility
   (`--force --force-reason`), manifest validation and optional HMAC signatures,
   finer CLI error classes, more secrets masked and `report --sanitize`
