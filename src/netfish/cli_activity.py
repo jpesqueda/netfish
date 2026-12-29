@@ -1008,8 +1008,8 @@ def _collect(args: argparse.Namespace) -> int:
     n_commands = len(set(commands) | {c.command for p in plats for c in
                                       (profile.commands_for(p) if profile else [])})
     do_backup = bool(args.backup or (profile and profile.backup))
-    _kv(([("Label", label), ("Change ID", args.change or "-")] if standalone else [("Change ID", args.change or "-"),
-         ("Profile", profile.name if profile else "-")]) + [
+    _kv(([("Label", label), ("Change ID", args.change or "-")] if standalone else
+         [("Change ID", args.change or "-"), ("Profile", profile.name if profile else "-")]) + [
          ("Devices", len(all_devices)), ("Features", ", ".join(all_features) or "-"),
          ("Commands", f"{n_commands} requested" + (f" ({', '.join(plats)})" if plats else "")),
          ("Configuration backup", "yes" if do_backup else "no"),
@@ -1222,7 +1222,8 @@ def _write_report(post_dir: Path, pre_dir: Path | None, activity: Any, formats: 
     validation = _find_validation(validation_path, activity, post.snapshot_id)
     report = build_report(post, pre=pre, comparison=comparison, validation=validation,
                           post_path=post_dir, pre_path=pre_dir, title=title,
-                          redaction=redaction, include_legacy_views=("json" in formats or pre is None))  # type: ignore[arg-type]
+                          redaction=redaction,  # type: ignore[arg-type]
+                          include_legacy_views=("json" in formats or pre is None))
     dest = dest or (activity.root / "Reports" if activity is not None else Path("."))
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     files = write_reports(report, dest, formats, stem=f"report_{stamp}")

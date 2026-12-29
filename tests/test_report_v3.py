@@ -2,8 +2,8 @@
 """Regression tests for operational telemetry, labels and enterprise report."""
 from __future__ import annotations
 
-import hashlib
 import base64
+import hashlib
 
 from netfish.rawnorm import normalize_raw_pair
 from netfish.reports.enterprise import enterprise_data
@@ -56,7 +56,7 @@ def test_enterprise_report_5000_commands():
 
 
 def test_command_assurance_and_legacy_agree():
-    from netfish.snapshot import Snapshot, DeviceCapture, ItemCapture, compare
+    from netfish.snapshot import DeviceCapture, ItemCapture, Snapshot, compare
     cmd = "show lacp counters"
     def snap(raw):
         return Snapshot(commands={"SW1": {cmd: raw}},

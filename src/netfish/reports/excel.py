@@ -147,7 +147,8 @@ def write_xlsx(report: Mapping[str, Any], path: Path) -> None:
         _sheet(wb, "RAW differences", ("Device", "Command", "Line"),
                [(r.get("device"), r.get("command"), ln) for r in cc["results"]
                 for ln in r.get("raw_diff") or []])
-        _sheet(wb, "Command telemetry", ("Device", "Command", "Object", "Field", "PRE", "POST", "Delta", "Status", "Note"),
+        _sheet(wb, "Command telemetry", ("Device", "Command", "Object", "Field",
+                                         "PRE", "POST", "Delta", "Status", "Note"),
                [(r.get("device"), r.get("command"), t.get("object"), t.get("field"),
                  t.get("pre"), t.get("post"), t.get("delta"), t.get("status"), t.get("note"))
                 for r in cc["results"] for t in r.get("telemetry") or []])

@@ -70,8 +70,12 @@ _LACP_ROW = re.compile(r"^(?P<port>\S+)\s+(?P<nums>\d+(?:\s+\d+){6})\s*$")
 _LACP_GROUP = re.compile(r"^\s*Channel group:\s*(\d+)\s*$", re.I)
 _GROUP = re.compile(r"^\s*Group:\s*(\d+)\s*$", re.I)
 _PORT = re.compile(r"^\s*Port(?:-channel)?:\s*(\S+)")
-_AGE = re.compile(r"^(\s*Age of the (?:port in the current state|Port-channel)\s*[:=]\s*)(\d+)d:(\d+)h:(\d+)m:(\d+)s\s*$", re.I)
-_PARTNER_AGE = re.compile(r"^(\s*\S+\s+\S+\s+\d+\s+[0-9a-f.]+\s+)(\d+s)(\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s*)$", re.I)
+_AGE = re.compile(
+    r"^(\s*Age of the (?:port in the current state|Port-channel)\s*[:=]\s*)"
+    r"(\d+)d:(\d+)h:(\d+)m:(\d+)s\s*$", re.I)
+_PARTNER_AGE = re.compile(
+    r"^(\s*\S+\s+\S+\s+\d+\s+[0-9a-f.]+\s+)(\d+s)"
+    r"(\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s*)$", re.I)
 _LACP_FIELDS = ("lacp_sent", "lacp_received", "marker_sent", "marker_received",
                 "marker_response_sent", "marker_response_received", "packet_errors")
 
@@ -125,6 +129,7 @@ def normalize_raw_pair(before: str, after: str, *, command: str,
     remain comparable. In EtherChannel detail, ignore partner age ticks and
     increasing state ages, but retain state-age resets.
     """
+    rules = tuple(rules)
     a = normalize_raw(before, command=command, rules=rules).split("\n")
     b = normalize_raw(after, command=command, rules=rules).split("\n")
     telemetry: list[dict[str, Any]] = []
@@ -163,15 +168,16 @@ def normalize_raw_pair(before: str, after: str, *, command: str,
                     if m:
                         lines[i] = m[1] + "<age>" + m[3]
         aa_age, bb_age = _ether_ages(a), _ether_ages(b)
-        for key in aa_age.keys() & bb_age.keys():
-            i, xage, prefix = aa_age[key]
-            j, yage, prefix_b = bb_age[key]
+        for age_key in aa_age.keys() & bb_age.keys():
+            i, xage, prefix = aa_age[age_key]
+            j, yage, prefix_b = bb_age[age_key]
             if xage != yage:
                 normal = yage >= xage
-                telemetry.append({"object": f"Group {key[0]} / {key[1]}",
-                                  "field": key[2], "pre": xage, "post": yage,
+                telemetry.append({"object": f"Group {age_key[0]} / {age_key[1]}",
+                                  "field": age_key[2], "pre": xage, "post": yage,
                                   "delta": yage - xage, "status": "INFO" if normal else "WARNING",
-                                  "note": "elapsed state time" if normal else "state age decreased"})
+                                  "note": ("elapsed state time" if normal else
+                                           "state age decreased")})
                 if normal:
                     a[i], b[j] = prefix + "<age>", prefix_b + "<age>"
     return "\n".join(a), "\n".join(b), sorted(telemetry,

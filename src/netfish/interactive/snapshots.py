@@ -56,7 +56,8 @@ def _collect_options(ui: UI, workers: int, choice: str) -> bool:
                    ("Collection mode", "Custom Commands" if mode == "1" else "Default mode"),
                    ("Commands file", command_file or "-"),
                    ("Configuration backup", "Enable" if backup else "Disable"),
-                   ("Change ID", change or "-"), ("Output", output), ("Workers", workers), ("Label", label)])
+                   ("Change ID", change or "-"), ("Output", output),
+                   ("Workers", workers), ("Label", label)])
             try:
                 action = ui.menu(TITLE, [("1", "Execute"), ("2", "Modify Options")],
                                  subtitle="Confirm & Run")
