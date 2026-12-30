@@ -20,6 +20,7 @@ by the user, e.g. to mask the time in ``show clock``.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -73,6 +74,12 @@ _PORT = re.compile(r"^\s*Port(?:-channel)?:\s*(\S+)")
 _AGE = re.compile(
     r"^(\s*Age of the (?:port in the current state|Port-channel)\s*[:=]\s*)"
     r"(\d+)d:(\d+)h:(\d+)m:(\d+)s\s*$", re.I)
+_LAST_BUNDLED = re.compile(
+    r"^\s*Time since last port bundled:\s*(\d+)d:(\d+)h:(\d+)m:(\d+)s"
+    r"\s+(\S+)\s*$", re.I)
+_SOURCE_ROW = re.compile(
+    r"^\s*(\d{1,3}(?:\.\d{1,3}){3})\s+(\d+)\s+"
+    r"((?:\d+:\d{2}:\d{2})|(?:\d+[wdhms])+)[ \t]*$", re.I)
 _PARTNER_AGE = re.compile(
     r"^(\s*\S+\s+\S+\s+\d+\s+[0-9a-f.]+\s+)(\d+s)"
     r"(\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s*)$", re.I)
@@ -116,6 +123,46 @@ def _ether_ages(lines: list[str]) -> dict[tuple[str, str, str], tuple[int, int, 
                 duplicates.add(key)
             ages[key] = (i, d * 86400 + h * 3600 + mins * 60 + sec, m[1])
     return {k: v for k, v in ages.items() if k not in duplicates}
+
+
+def _last_bundled(lines: list[str]) -> dict[tuple[str, str], tuple[int, int]]:
+    rows: dict[tuple[str, str], tuple[int, int]] = {}
+    duplicates = set()
+    group = ""
+    for i, line in enumerate(lines):
+        if g := _GROUP.match(line):
+            group = g[1]
+        if group and (m := _LAST_BUNDLED.match(line)):
+            key = (group, m[5])
+            if key in rows:
+                duplicates.add(key)
+            d, h, minute, sec = (int(m[k]) for k in range(1, 5))
+            rows[key] = (i, d * 86400 + h * 3600 + minute * 60 + sec)
+    return {k: v for k, v in rows.items() if k not in duplicates}
+
+
+def _protocol_sources(lines: list[str]) -> dict[tuple[str, str], tuple[int, str, str]]:
+    rows: dict[tuple[str, str], tuple[int, str, str]] = {}
+    duplicates = set()
+    protocol = ""
+    in_sources = False
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("Routing Protocol is"):
+            protocol = stripped
+            in_sources = False
+        elif stripped == "Routing Information Sources:":
+            in_sources = True
+        elif in_sources and " ".join(stripped.split()) == "Gateway Distance Last Update":
+            continue
+        elif in_sources and (m := _SOURCE_ROW.fullmatch(line)):
+            key = (protocol, m[1])
+            if key in rows:
+                duplicates.add(key)
+            rows[key] = (i, m[2], m[3])
+        elif in_sources:
+            in_sources = False
+    return {k: v for k, v in rows.items() if k not in duplicates}
 
 
 def normalize_raw_pair(before: str, after: str, *, command: str,
@@ -166,7 +213,7 @@ def normalize_raw_pair(before: str, after: str, *, command: str,
                 if partner:
                     m = _PARTNER_AGE.match(line)
                     if m:
-                        lines[i] = m[1] + "<age>" + m[3]
+                        lines[i] = " ".join((m[1] + "<age>" + m[3]).split())
         aa_age, bb_age = _ether_ages(a), _ether_ages(b)
         for age_key in aa_age.keys() & bb_age.keys():
             i, xage, prefix = aa_age[age_key]
@@ -180,6 +227,48 @@ def normalize_raw_pair(before: str, after: str, *, command: str,
                                            "state age decreased")})
                 if normal:
                     a[i], b[j] = prefix + "<age>", prefix_b + "<age>"
+        bundled_a, bundled_b = _last_bundled(a), _last_bundled(b)
+        for key in bundled_a.keys() & bundled_b.keys():
+            i, xage = bundled_a[key]
+            j, yage = bundled_b[key]
+            if xage != yage:
+                normal = yage >= xage
+                telemetry.append({"object": f"Group {key[0]} / {key[1]}",
+                                  "field": "time since last port bundled",
+                                  "pre": xage, "post": yage, "delta": yage - xage,
+                                  "status": "INFO" if normal else "WARNING",
+                                  "note": "elapsed time" if normal else "bundle age decreased"})
+                if normal:
+                    a[i] = b[j] = f"Time since last port bundled: <age> {key[1]}"
+    elif cmd == "show ip protocols":
+        sources_a, sources_b = _protocol_sources(a), _protocol_sources(b)
+        for key in sources_a.keys() & sources_b.keys():
+            i, distance_a, time_a = sources_a[key]
+            j, distance_b, time_b = sources_b[key]
+            if time_a != time_b:
+                telemetry.append({"object": f"{key[0]} / {key[1]}", "field": "last update",
+                                  "pre": time_a, "post": time_b, "delta": None,
+                                  "status": "INFO", "note": "routing update timer"})
+                a[i] = f"{key[1]} {distance_a} <last update>"
+                b[j] = f"{key[1]} {distance_b} <last update>"
+    elif cmd == "show ip ospf database":
+        # Use the same complete summary identity as the structured comparison.
+        # Keep MaxAge, link count, sequence and checksum; never discard unknown rows.
+        from .parsing.ospf_summary import parse_ospf_summary
+
+        lsas_a = parse_ospf_summary("\n".join(a))
+        lsas_b = parse_ospf_summary("\n".join(b))
+        if lsas_a is not None and lsas_b is not None:
+            for lsa_key in lsas_a.keys() & lsas_b.keys():
+                age_a, age_b = lsas_a[lsa_key]["age"], lsas_b[lsa_key]["age"]
+                if age_a != age_b:
+                    telemetry.append({"object": lsa_key, "field": "age", "pre": age_a,
+                                      "post": age_b, "delta": age_b - age_a, "status": "INFO",
+                                      "note": "LSA age; MaxAge tracked separately"})
+            def summary_rows(items: dict[str, dict[str, Any]]) -> list[str]:
+                return [json.dumps({k: v for k, v in obj.items() if k != "age"},
+                                   sort_keys=True) for _, obj in sorted(items.items())]
+            a, b = summary_rows(lsas_a), summary_rows(lsas_b)
     return "\n".join(a), "\n".join(b), sorted(telemetry,
                                                key=lambda r: (r["object"], r["field"]))
 

@@ -416,7 +416,7 @@ def _compare_objects(cc: CommandComparison, pre: Any, post: Any, policy: Command
                 continue
             if (in_a != in_b) and not same_parser and not policy.strict_fields:
                 continue  # the other backend does not report this field
-            pol = extra_dyn.get(fld) or field_policy(entry, fld)
+            pol = extra_dyn.get(fld) or field_policy(entry, fld, command=cc.command)
             fc = FieldChange(fld, va, vb, pol)
             if policy.ignored(cc.command, key, fld):
                 fc.significance = "ignored"
@@ -468,9 +468,9 @@ def _compare_objects(cc: CommandComparison, pre: Any, post: Any, policy: Command
         relevant = sig - {"dynamic", "ignored", "counter"}
         if not relevant:
             cc.counts["unchanged"] += 1
-            if any(f.significance == "counter" for f in changes):
+            if any(f.significance in ("counter", "dynamic") for f in changes):
                 cc.objects.append(ObjectChange(key, "modified", S.PASS, changes[
-                    :MAX_FIELD_CHANGES], note="counters only"))
+                    :MAX_FIELD_CHANGES], note="telemetry only"))
             continue
         status = S.FAIL if "fail" in sig else S.WARNING if "warning" in sig else S.CHANGE
         expected = relevant == {"expected"}
@@ -533,7 +533,8 @@ def _raw_compare(cc: CommandComparison, before: str, after: str, policy: Command
 def compare_commands(pre: Snapshot, post: Snapshot, *, policy: CommandPolicy | None = None
                      ) -> CommandAssuranceReport:
     from ..collection.registry import get_registry
-    from ..parsing.schemas import compatible, normalize_result
+    from ..parsing.ospf_summary import parse_ospf_summary
+    from ..parsing.schemas import NormalizedResult, compatible, normalize_result
 
     policy = policy or CommandPolicy()
     report = CommandAssuranceReport(policy=policy)
@@ -573,8 +574,28 @@ def compare_commands(pre: Snapshot, post: Snapshot, *, policy: CommandPolicy | N
                 _config_compare(cc, raw_b, raw_a)
                 continue
             sb, sa = ib.get("status"), ia.get("status")
+            ospf_summary = (platform.lower() in {"ios", "iosxe"} and
+                            " ".join(cmd.lower().split()) == "show ip ospf database")
+            if ospf_summary:
+                from ..rawnorm import normalize_raw
+
+                before_lsas = parse_ospf_summary(normalize_raw(raw_b, command=cmd))
+                after_lsas = parse_ospf_summary(normalize_raw(raw_a, command=cmd))
+                if before_lsas is not None and after_lsas is not None:
+                    cc.method, cc.schema = STRUCTURED, "ospf.database.summary.v1"
+                    cc.reasons.append("LSA summary compared from saved RAW; stored parser "
+                                      "evidence is unchanged. LSA body is not validated.")
+                    parser = "netfish:ospf_summary"
+                    _compare_objects(
+                        cc, NormalizedResult(cc.schema, parser, before_lsas),
+                        NormalizedResult(cc.schema, parser, after_lsas), policy, True)
+                    cc.status = _rollup(cc)
+                    cc.validation_status = "VERIFIED"
+                    continue
+                cc.warnings.append("unrecognized OSPF summary format; using conservative RAW "
+                                   "comparison instead of incomplete generic row identity")
             structured = False
-            if sb in _MODEL and sa in _MODEL:
+            if not ospf_summary and sb in _MODEL and sa in _MODEL:
                 nb = normalize_result(platform, cmd, ib.get("parser"), db if db is not None
                                       else {})
                 na = normalize_result(platform, cmd, ia.get("parser"), da if da is not None

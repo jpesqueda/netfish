@@ -367,7 +367,7 @@ def compatible(a: NormalizedResult, b: NormalizedResult) -> tuple[bool, str | No
     return True, None
 
 
-def field_policy(entry: CommandSchema | None, name: str) -> str | None:
+def field_policy(entry: CommandSchema | None, name: str, *, command: str = "") -> str | None:
     """Comparison policy of a (flattened) field: catalog first, then name heuristics."""
     leaf = name.rsplit(".", 1)[-1]
     if entry is not None:
@@ -375,6 +375,16 @@ def field_policy(entry: CommandSchema | None, name: str) -> str | None:
             if fnmatch.fnmatchcase(name, pat) or fnmatch.fnmatchcase(leaf, pat):
                 return pol
     low = leaf.lower()
+    cmd = _norm(command)
+    # Command-aware policies precede ambiguous name heuristics (e.g. in_*).
+    if cmd == "show interfaces" and name.lower() in {
+            "rates.in_pps", "rates.out_pps", "rates.in_bps", "rates.out_bps"}:
+        return "gauge"
+    if cmd == "show ip route" and low == "updated" and "next_hop" in name.lower().split("."):
+        return "volatile"
+    if cmd == "show ip ospf database" and low in {"link_count", "sequence", "checksum",
+                                                "maxage", "tag", "route_tag"}:
+        return None
     if any(fnmatch.fnmatchcase(low, p) for p in _ERROR_COUNTERS):
         return "error_counter"
     if any(fnmatch.fnmatchcase(low, p) for p in _COUNTERS):

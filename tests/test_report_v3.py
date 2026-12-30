@@ -135,3 +135,134 @@ def test_skipped_plan_raw_and_missing_evidence():
         snap(None, CaptureStatus.COMMAND_NOT_SUPPORTED),
         snap(None, CaptureStatus.COMMAND_NOT_SUPPORTED)).results
     assert unsupported.status.value == "NOT_APPLICABLE"
+
+
+def _comparison(command, before, after, *, parsed=True):
+    from netfish.parsing import get_selector
+    from netfish.snapshot import DeviceCapture, ItemCapture, Snapshot, compare
+
+    def snap(output):
+        p = get_selector().parse("ios", command, output) if parsed else None
+        return Snapshot(
+            commands={"SW1": {command: output}},
+            captures={"SW1": DeviceCapture(name="SW1", os="ios",
+                                           commands={command: ItemCapture()})},
+            parsing={"SW1": {command: p.to_dict()}} if p else {},
+            parsed={"SW1": {command: p.data}} if p else {})
+    pre, post = snap(before), snap(after)
+    pair = compare(pre, post, verify=False)
+    assert pre.commands["SW1"][command] == before
+    assert post.commands["SW1"][command] == after
+    return pair, pair.command_assurance.results[0]
+
+
+def test_interface_gauges_and_error_counters():
+    pre = """Port-channel40 is up, line protocol is up
+  MTU 1500 bytes
+  5 minute input rate 500 bits/sec, 4 packets/sec
+  5 minute output rate 700 bits/sec, 3 packets/sec
+  20 packets input, 1000 bytes, 0 no buffer
+  0 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored"""
+    post = pre.replace("500 bits/sec, 4", "400 bits/sec, 3").replace("700 bits/sec, 3", "800 bits/sec, 5")
+    pair, c = _comparison("show interfaces", pre, post)
+    assert c.status.value == "PASS" and c.method == "STRUCTURED"
+    assert not pair.command_diffs["SW1"]["show interfaces"]
+    assert c.counts["dynamic"] == 4
+    assert not c.changed and any(f.field == "rates.in_pps" and f.significance == "dynamic"
+                                 for obj in c.objects for f in obj.fields)
+    _, error = _comparison("show interfaces", pre, post.replace("0 CRC", "15 CRC"))
+    assert error.status.value == "WARNING"
+    _, down = _comparison("show interfaces", pre, post.replace("is up, line protocol is up", "is down, line protocol is down"))
+    assert down.status.value == "WARNING"
+    _, reset = _comparison("show interfaces", pre, post.replace("20 packets input", "2 packets input"))
+    assert reset.status.value == "WARNING"
+
+
+def test_route_update_timer_and_next_hop():
+    pre = """Gateway of last resort is not set
+
+O        10.10.10.0/24 [110/2] via 10.0.0.5, 03:49:10, Port-channel14
+                     [110/2] via 10.0.0.9, 03:49:10, Port-channel13"""
+    post = pre.replace("03:49:10", "03:50:52")
+    pair, c = _comparison("show ip route", pre, post)
+    assert c.method == "STRUCTURED" and c.status.value == "PASS", c.to_dict()
+    assert not pair.command_diffs["SW1"]["show ip route"]
+    assert c.counts["dynamic"] == 2
+    for change in (post.replace("10.0.0.5", "10.0.0.6"),
+                   post.replace("[110/2]", "[110/3]"),
+                   post.rsplit("\n", 1)[0]):
+        _, bad = _comparison("show ip route", pre, change)
+        assert bad.status.value != "PASS"
+
+
+OSPF = """OSPF Router with ID (10.255.0.1) (Process ID 10)
+
+                Router Link States (Area 0)
+
+Link ID         ADV Router      Age         Seq#       Checksum Link count
+10.255.0.1      10.255.0.1      1710        0x8000000F 0x00257B 8
+10.255.0.2      10.255.0.2      1795        0x8000000D 0x00B1C5 8
+
+                Net Link States (Area 0)
+
+Link ID         ADV Router      Age         Seq#       Checksum
+172.16.0.1      10.255.0.1      793         0x80000007 0x005606
+"""
+
+
+def test_ospf_summary_stable_keys_and_changes():
+    from netfish.parsing.ospf_summary import parse_ospf_summary
+
+    post = OSPF.replace("1710", "1812").replace("1795", "1897").replace("793", "895")
+    pair, c = _comparison("show ip ospf database", OSPF, post, parsed=False)
+    assert c.status.value == "PASS" and c.schema == "ospf.database.summary.v1"
+    assert c.counts["dynamic"] == 3 and c.counts["added"] == c.counts["removed"] == 0
+    assert not pair.command_diffs["SW1"]["show ip ospf database"]
+    assert len(parse_ospf_summary(OSPF)) == 3
+    for altered in (post.replace("0x00257B", "0x00257C"),
+                    post.replace("0x8000000F", "0x80000010"),
+                    post.replace("0x00257B 8", "0x00257B 9"),
+                    post.replace("1812", "3600"),
+                    post.replace("172.16.0.1", "172.16.0.2"),
+                    post.rsplit("\n", 2)[0]):
+        _, bad = _comparison("show ip ospf database", OSPF, altered, parsed=False)
+        assert bad.status.value == "CHANGE", bad.to_dict()
+    _, unknown = _comparison("show ip ospf database", OSPF, post + "Unknown LSA field\n", parsed=False)
+    assert unknown.method == "RAW" and unknown.validation_status == "UNVERIFIED"
+    # Row order within the same LSA section is not a change.
+    seq = post.splitlines()
+    seq[5], seq[6] = seq[6], seq[5]
+    _, reordered = _comparison("show ip ospf database", OSPF, "\n".join(seq), parsed=False)
+    assert reordered.status.value == "PASS"
+
+
+def test_ip_protocols_last_update_is_telemetry():
+    pre = """Routing Protocol is "ospf 10"
+  Routing Information Sources:
+    Gateway         Distance      Last Update
+    10.255.0.254         110      03:48:16
+    10.255.0.4           110      03:49:10
+  Distance: (default is 110)"""
+    post = pre.replace("03:48:16", "03:49:58").replace("03:49:10", "03:50:52")
+    pair, c = _comparison("show ip protocols", pre, post, parsed=False)
+    assert c.status.value == "PASS" and c.method == "RAW"
+    assert len(c.telemetry) == 2
+    assert not pair.command_diffs["SW1"]["show ip protocols"]
+    for change in (post.replace("254         110", "254         120"),
+                   post.replace("10.255.0.4", "10.255.0.5"),
+                   post.replace("default is 110", "default is 90")):
+        _, bad = _comparison("show ip protocols", pre, change, parsed=False)
+        assert bad.status.value == "CHANGE"
+
+
+def test_etherchannel_last_bundle_and_partner_spacing():
+    pre = ETHER + "\nPort-channel: Po30 (Primary Aggregator)\nTime since last port bundled: 0d:04h:06m:56s Gi0/3"
+    post = ETHER_POST.replace(" 3s ", "  3s ") + "\nPort-channel: Po30 (Primary Aggregator)\nTime since last port bundled: 0d:04h:08m:37s Gi0/3"
+    pair, c = _comparison("show etherchannel detail", pre, post, parsed=False)
+    assert c.status.value == "PASS" and not pair.command_diffs["SW1"]["show etherchannel detail"]
+    assert any(t["field"] == "time since last port bundled" for t in c.telemetry)
+    for change in (post.replace("08m:37s", "00m:01s"),
+                   post.replace("08m:37s Gi0/3", "08m:37s Gi0/2"),
+                   post.replace("0x201", "0x202")):
+        _, bad = _comparison("show etherchannel detail", pre, change, parsed=False)
+        assert bad.status.value == "CHANGE"
