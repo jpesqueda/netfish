@@ -75,7 +75,7 @@ _AGE = re.compile(
     r"^(\s*Age of the (?:port in the current state|Port-channel)\s*[:=]\s*)"
     r"(\d+)d:(\d+)h:(\d+)m:(\d+)s\s*$", re.I)
 _LAST_BUNDLED = re.compile(
-    r"^\s*Time since last port bundled:\s*(\d+)d:(\d+)h:(\d+)m:(\d+)s"
+    r"^\s*Time since last port (bundled|un-bundled):\s*(\d+)d:(\d+)h:(\d+)m:(\d+)s"
     r"\s+(\S+)\s*$", re.I)
 _SOURCE_ROW = re.compile(
     r"^\s*(\d{1,3}(?:\.\d{1,3}){3})\s+(\d+)\s+"
@@ -125,18 +125,20 @@ def _ether_ages(lines: list[str]) -> dict[tuple[str, str, str], tuple[int, int, 
     return {k: v for k, v in ages.items() if k not in duplicates}
 
 
-def _last_bundled(lines: list[str]) -> dict[tuple[str, str], tuple[int, int]]:
-    rows: dict[tuple[str, str], tuple[int, int]] = {}
+def _last_bundled(lines: list[str]) -> dict[tuple[str, str, str, str], tuple[int, int]]:
+    rows: dict[tuple[str, str, str, str], tuple[int, int]] = {}
     duplicates = set()
-    group = ""
+    group, channel = "", ""
     for i, line in enumerate(lines):
         if g := _GROUP.match(line):
-            group = g[1]
+            group, channel = g[1], ""
+        if line.strip().lower().startswith("port-channel:") and (p := _PORT.match(line)):
+            channel = p[1]
         if group and (m := _LAST_BUNDLED.match(line)):
-            key = (group, m[5])
+            key = (group, channel, m[1].lower(), m[6])
             if key in rows:
                 duplicates.add(key)
-            d, h, minute, sec = (int(m[k]) for k in range(1, 5))
+            d, h, minute, sec = (int(m[k]) for k in range(2, 6))
             rows[key] = (i, d * 86400 + h * 3600 + minute * 60 + sec)
     return {k: v for k, v in rows.items() if k not in duplicates}
 
@@ -228,18 +230,18 @@ def normalize_raw_pair(before: str, after: str, *, command: str,
                 if normal:
                     a[i], b[j] = prefix + "<age>", prefix_b + "<age>"
         bundled_a, bundled_b = _last_bundled(a), _last_bundled(b)
-        for key in bundled_a.keys() & bundled_b.keys():
-            i, xage = bundled_a[key]
-            j, yage = bundled_b[key]
+        for event_key in bundled_a.keys() & bundled_b.keys():
+            i, xage = bundled_a[event_key]
+            j, yage = bundled_b[event_key]
             if xage != yage:
                 normal = yage >= xage
-                telemetry.append({"object": f"Group {key[0]} / {key[1]}",
-                                  "field": "time since last port bundled",
+                telemetry.append({"object": f"Group {event_key[0]} / {event_key[1]} / {event_key[3]}",
+                                  "field": f"time since last port {event_key[2]}",
                                   "pre": xage, "post": yage, "delta": yage - xage,
                                   "status": "INFO" if normal else "WARNING",
                                   "note": "elapsed time" if normal else "bundle age decreased"})
                 if normal:
-                    a[i] = b[j] = f"Time since last port bundled: <age> {key[1]}"
+                    a[i] = b[j] = f"Time since last port {event_key[2]}: <age> {event_key[3]}"
     elif cmd == "show ip protocols":
         sources_a, sources_b = _protocol_sources(a), _protocol_sources(b)
         for key in sources_a.keys() & sources_b.keys():

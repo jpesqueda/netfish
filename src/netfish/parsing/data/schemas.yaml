@@ -318,3 +318,42 @@
   dynamic: {time: volatile, dayweek: volatile, day: volatile, month: volatile, year: volatile}
   sources:
     ntc: {}
+
+- command: show etherchannel detail
+  platforms: [ios, iosxe]
+  schema: etherchannel.detail.v1
+  primary_key: [object]
+  kind: state
+  dynamic: {partner_age: volatile, state_age_seconds: uptime, channel_age_seconds: uptime, last_bundle_age_seconds: uptime, last_unbundle_age_seconds: uptime, load: gauge}
+  critical: [{field: bundled, from: [true], status: WARNING}, {field: local_state, from: [bndl], status: WARNING}, {field: ec_state, from: [Active], status: WARNING}]
+  removed: WARNING
+  sources:
+    native: {path: "objects.{object}"}
+
+- command: show lacp counters
+  platforms: [ios, iosxe]
+  schema: lacp.counters.v1
+  primary_key: [object]
+  kind: counters
+  dynamic: {lacp_sent: counter, lacp_received: counter, marker_sent: counter, marker_received: counter, marker_response_sent: counter, marker_response_received: counter, packet_errors: error_counter}
+  removed: WARNING
+  sources:
+    native: {path: "objects.{object}"}
+
+- command: show ip protocols
+  platforms: [ios, iosxe]
+  schema: ip.protocols.v1
+  primary_key: [object]
+  kind: state
+  dynamic: {last_update: volatile}
+  removed: WARNING
+  sources:
+    native: {path: "objects.{object}"}
+
+- command: show spanning-tree blockedports
+  platforms: [ios, iosxe]
+  schema: stp.blockedports.v1
+  primary_key: [object]
+  kind: state
+  sources:
+    native: {path: "objects.{object}"}

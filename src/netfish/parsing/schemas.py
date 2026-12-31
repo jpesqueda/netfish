@@ -377,6 +377,8 @@ def field_policy(entry: CommandSchema | None, name: str, *, command: str = "") -
     low = leaf.lower()
     cmd = _norm(command)
     # Command-aware policies precede ambiguous name heuristics (e.g. in_*).
+    if cmd in {"show etherchannel detail", "show ip protocols", "show spanning-tree blockedports"}:
+        return None  # only explicitly declared telemetry; all other fields are state
     if cmd == "show interfaces" and name.lower() in {
             "rates.in_pps", "rates.out_pps", "rates.in_bps", "rates.out_bps"}:
         return "gauge"

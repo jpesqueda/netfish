@@ -266,3 +266,65 @@ def test_etherchannel_last_bundle_and_partner_spacing():
                    post.replace("0x201", "0x202")):
         _, bad = _comparison("show etherchannel detail", pre, change, parsed=False)
         assert bad.status.value == "CHANGE"
+
+
+
+def test_native_operational_parsers_and_diffs():
+    from netfish.assurance.commands import compare_commands
+    from netfish.parsing import get_selector
+    from netfish.snapshot import DeviceCapture, ItemCapture, Snapshot
+
+    ether = ETHER + """
+Port-channel: Po30 (Primary Aggregator)
+Age of the Port-channel = 0d:04h:08m:00s
+Ports in the Port-channel:
+Index Load Port EC state No of bits
+0 00 Gi0/2 Active 0
+Time since last port bundled: 0d:04h:06m:56s Gi0/2
+Time since last port Un-bundled: 0d:04h:06m:58s Gi0/2
+"""
+    cmd = "show etherchannel detail"
+
+    def snap(command, raw):
+        parsed = get_selector().parse("ios", command, raw)
+        assert parsed.status.has_data, parsed.to_dict()
+        return Snapshot(commands={"SW": {command: raw}},
+                        captures={"SW": DeviceCapture(name="SW", os="ios",
+                                                       commands={command: ItemCapture()})},
+                        parsing={"SW": {command: parsed.to_dict()}},
+                        parsed={"SW": {command: parsed.data}})
+
+    def compare(command, before, after):
+        [result] = compare_commands(snap(command, before), snap(command, after)).results
+        assert result.method == "STRUCTURED"
+        return result.status.value
+
+    normal = ether.replace("22s", "3s").replace("04h:06m", "04h:08m")
+    assert compare(cmd, ether, normal) == "PASS"
+    a, b, t = normalize_raw_pair(ether, normal, command=cmd, platform="ios")
+    assert a == b and any("un-bundled" in row["field"] for row in t)
+    reset = normal.replace("Un-bundled: 0d:04h:08m:58s", "Un-bundled: 0d:00h:00m:03s")
+    assert compare(cmd, ether, reset) == "WARNING"
+    assert compare(cmd, ether, normal.replace("Gi0/2 Active", "Gi0/2 Down")) == "WARNING"
+    assert compare(cmd, ether, normal.replace("5075.9b00.8000", "5075.9b00.9000")) == "CHANGE"
+    assert compare(cmd, ether, normal.replace("Un-bundled: 0d:04h:08m:58s Gi0/2",
+                                              "Un-bundled: 0d:04h:08m:58s Gi0/3")) == "CHANGE"
+    assert compare("show lacp counters", LACP, LACP_POST) == "PASS"
+    assert compare("show lacp counters", LACP,
+                   LACP_POST.replace("547 522 0 0 0 0 0", "547 522 0 0 0 0 2")) == "WARNING"
+    assert compare("show lacp counters", LACP, LACP_POST.replace("547 522", "3 4")) == "WARNING"
+    protocols = ('*** IP Routing is NSF aware ***\nRouting Protocol is "ospf 10"\n'
+                 '  Routing Information Sources:\n    Gateway Distance Last Update\n'
+                 '    10.0.0.1 110 00:10:00\n  Distance: (default is 110)')
+    assert compare("show ip protocols", protocols,
+                   protocols.replace("00:10:00", "00:12:00")) == "PASS"
+    assert compare("show ip protocols", protocols,
+                   protocols.replace("110 00:10:00", "120 00:12:00")) == "CHANGE"
+    blocked = ("Name Blocked Interfaces List\n-----------------\n"
+               "VLAN0010 Gi0/1, Po30\nNumber of blocked ports (segments) in the system : 2")
+    empty = blocked.replace("VLAN0010 Gi0/1, Po30\n", "").replace(" : 2", " : 0")
+    assert compare("show spanning-tree blockedports", blocked, empty) == "CHANGE"
+    assert compare("show spanning-tree blockedports", empty, empty) == "PASS"
+    bad = get_selector().parse("ios", "show spanning-tree blockedports",
+                               blocked.replace(" : 2", " : 3"), candidates=["native"])
+    assert not bad.status.has_data
