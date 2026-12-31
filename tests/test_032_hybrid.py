@@ -20,7 +20,6 @@ from netfish.assurance.commands import CommandPolicy, CommandPolicyError
 from netfish.cli import main
 from netfish.collection.status import ParseStatus
 from netfish.config_tree import compare_config, parse_config
-from netfish.genie_compat import genie_available
 from netfish.genie_derived import get_engine
 from netfish.parsing.registry import get_parser_registry
 from netfish.parsing.schemas import compatible, field_policy, get_catalog, normalize_result
@@ -378,10 +377,10 @@ def test_cli_parser_coverage_theoretical(tmp_path: Path,
     cls = {r["command"]: r["classification"] for r in data["commands"]}
     assert cls == {"show lacp internal": "GENIE_DERIVED", "show running-config": "RAW_ONLY",
                    "show version": "NATIVE",
-                   "show ip protocols": "GENIE_OPTIONAL" if genie_available() else "NO_PARSER",
+                   "show ip protocols": "NATIVE",
                    "configure terminal": "REJECTED"}
     # running-config (RAW evidence by design) and the rejected command are excluded
-    assert data["coverage"] == (100.0 if genie_available() else round(100 * 2 / 3, 1))
+    assert data["coverage"] == 100.0
 
 
 # --------------------------------------------------------------------------- #
@@ -446,7 +445,7 @@ def test_structured_comparison_detects_failures(lab_run: dict[str, Any]) -> None
 
 def test_html_report_has_command_section_and_no_secrets(lab_run: dict[str, Any]) -> None:
     html = next(lab_run["out"].rglob("*.html")).read_text("utf-8")
-    assert "cc-expand" in html and "PRE RAW" in html
+    assert "Command Matrix" in html and "PRE / GOLDEN" in html and "Configuration" in html
     assert "<script>alert" not in html
     assert "$9$" not in html
 

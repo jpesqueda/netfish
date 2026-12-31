@@ -54,7 +54,7 @@ def test_build_report_statuses() -> None:
     same = build_report(dataclasses.replace(PRE, snapshot_id="copy"), pre=PRE)
     assert same["status"] == "PASS" and same["exit_code"] == 0
     rep = build_report(POST, pre=PRE)
-    assert rep["status"] == "CHANGE" and rep["exit_code"] == 1
+    assert rep["status"] == "WARNING" and rep["exit_code"] == 1
     assert rep["change_id"] == "CHG1" and rep["title"] == "Change CHG1"
     kinds = {(c["scope"], c["path"]) for c in rep["comparison"]["changes"]}
     assert ("feature", "Gi1.oper_status") in kinds and ("config", "line 2") in kinds
