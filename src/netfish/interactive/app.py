@@ -1,4 +1,5 @@
 """Four operations, one iterative menu. The CLI remains script-compatible."""
+
 from __future__ import annotations
 
 from ..exceptions import NetfishError

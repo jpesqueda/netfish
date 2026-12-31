@@ -3,6 +3,24 @@
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.4] - 2026-12-31
+
+**Netfish v0.3.4 — Configuration Assurance & Arista EOS Fabric.**
+
+- Compare running-configuration backups as hierarchical sections; nested routing
+  context and ordered ACL/route-map entries are preserved, and removals/replacements
+  are warnings by default. Explicit assurance policy rules can flag failures or
+  expected section-level changes. Original evidence remains private and unchanged.
+- Configuration report tab, PRE / POST changes, Excel sheet, missing evidence
+  UNVERIFIED. Known secrets are masked after comparing their original values.
+- Native Arista EOS parsers for LLDP detail/summary, interface status/description,
+  interface error counters, MLAG, port-channel, MAC, VRF and VXLAN VTEP/VNI.
+- EOS LLDP-based offline fabric topology, including existing custom snapshots.
+- Includes the earlier four-workflow refactor, Enterprise report, counter policies,
+  Catalyst/Nexus expansion and topology viewer/export improvements.
+- New synthetic regression tests; real EOS hardware/software variants still need
+  production-like read-only lab validation.
+
 ## [0.3.3] - 2026-12-28
 
 **Netfish v0.3.3 — Hybrid Network Discovery & Interactive Topology Editor.** Backwards
@@ -475,3 +493,4 @@ Primera versión publicada como **Netfish**.
 - Runner tipo aetest con reportes HTML, JUnit y JSON.
 - Plugin de pytest (`--testbed`, `connect`, `nf_device`).
 - CLI `netfish` (alias `nf`): list, parse, exec, learn, diff, run.
+

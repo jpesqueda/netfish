@@ -20,7 +20,7 @@
 # Backends: native, genie_native, genie (optional), ntc, user.
 
 - command: show interfaces status
-  platforms: [ios, iosxe]
+  platforms: [ios, iosxe, eos]
   schema: interfaces.status.v1
   primary_key: [interface]
   kind: state
@@ -32,7 +32,7 @@
     ntc: {map: {port: interface, name: description, status: oper_status, vlan_id: vlan, speed: speed_mbps}, drop: [fc_mode]}
 
 - command: show interfaces description
-  platforms: [ios, iosxe]
+  platforms: [ios, iosxe, eos]
   schema: interfaces.description.v1
   primary_key: [interface]
   kind: state
@@ -110,12 +110,12 @@
     ntc: {map: {neighbor_name: device_id, neighbor_interface: remote_interface, mgmt_address: management_addresses, neighbor_description: software_version}}
 
 - command: show lldp neighbors detail
-  platforms: [ios, iosxe]
+  platforms: [ios, iosxe, eos]
   schema: lldp.neighbors.v1
   primary_key: [local_interface, system_name, port_id]
   kind: neighbor
   fields: {local_interface: interface, port_id: interface, system_name: text, chassis_id: mac}
-  dynamic: {time_remaining: volatile, holdtime: volatile}
+  dynamic: {time_remaining: volatile, holdtime: volatile, age: volatile}
   removed: WARNING
   sources:
     native: {path: "neighbors.{_}"}
@@ -716,3 +716,90 @@
     from:
     - connected
     status: WARNING
+
+# --- EOS fabric-specific models ---
+- command: show lldp neighbors
+  platforms: [eos]
+  schema: eos.lldp.summary.v1
+  primary_key: [object]
+  kind: neighbor
+  sources: {native: {path: "objects.{object}"}}
+  dynamic: {holdtime: volatile}
+  removed: WARNING
+- command: show interfaces counters errors
+  platforms: [eos]
+  schema: eos.interface.errors.v1
+  primary_key: [object]
+  kind: counters
+  sources: {native: {path: "objects.{object}"}}
+  dynamic: {fcs_errors: error_counter, alignment_errors: error_counter, symbol_errors: error_counter, rx_errors: error_counter, tx_errors: error_counter, runts: error_counter, giants: error_counter}
+- command: show mlag
+  platforms: [eos]
+  schema: eos.mlag.v1
+  primary_key: [object]
+  kind: state
+  sources: {native: {path: "objects.{object}"}}
+  critical: [{field: state, from: [Active, active], status: WARNING}, {field: peer_link_status, from: [Up, up], status: WARNING}]
+- command: show mlag interfaces
+  platforms: [eos]
+  schema: eos.mlag.interfaces.v1
+  primary_key: [object]
+  kind: state
+  sources: {native: {path: "objects.{object}"}}
+  critical: [{field: state, from: [active-full], status: WARNING}]
+  removed: WARNING
+- command: show vxlan vtep
+  platforms: [eos]
+  schema: eos.vxlan.vtep.v1
+  primary_key: [object]
+  kind: neighbor
+  sources: {native: {path: "objects.{object}"}}
+  removed: WARNING
+- command: show port-channel summary
+  platforms: [eos]
+  schema: eos.portchannel.v1
+  primary_key: [object]
+  kind: state
+  sources: {native: {path: "objects.{object}"}}
+  critical: [{field: bundled, from: [true], status: WARNING}]
+  removed: WARNING
+
+- command: show mac address-table
+  platforms: [eos]
+  schema: eos.mac.table.v1
+  primary_key: [object]
+  kind: table
+  sources: {native: {path: "objects.{object}"}}
+  dynamic: {moves: counter, last_move: volatile}
+
+- command: show mac address-table dynamic
+  platforms: [eos]
+  schema: eos.mac.table.v1
+  primary_key: [object]
+  kind: table
+  sources: {native: {path: "objects.{object}"}}
+  dynamic: {moves: counter, last_move: volatile}
+
+- command: show mac address-table static
+  platforms: [eos]
+  schema: eos.mac.table.v1
+  primary_key: [object]
+  kind: table
+  sources: {native: {path: "objects.{object}"}}
+  dynamic: {moves: counter, last_move: volatile}
+
+- command: show vrf
+  platforms: [eos]
+  schema: eos.vrf.v1
+  primary_key: [object]
+  kind: state
+  sources: {native: {path: "objects.{object}"}}
+  removed: WARNING
+
+- command: show vxlan vni
+  platforms: [eos]
+  schema: eos.vxlan.vni.v1
+  primary_key: [object]
+  kind: state
+  sources: {native: {path: "objects.{object}"}}
+  removed: WARNING

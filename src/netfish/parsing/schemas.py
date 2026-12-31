@@ -374,7 +374,7 @@ def field_policy(entry: CommandSchema | None, name: str, *, command: str = "") -
         for pat, pol in entry.dynamic.items():
             if fnmatch.fnmatchcase(name, pat) or fnmatch.fnmatchcase(leaf, pat):
                 return pol
-    if entry is not None and entry.schema.startswith("cisco."):
+    if entry is not None and entry.schema.startswith(("cisco.", "eos.")):
         return None  # undeclared fields in these native models are operational state
     low = leaf.lower()
     cmd = _norm(command)

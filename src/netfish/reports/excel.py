@@ -144,6 +144,12 @@ def write_xlsx(report: Mapping[str, Any], path: Path) -> None:
                  _flat(f.get("after")), f.get("significance"), f.get("note") or o.get("note"))
                 for r in cc["results"] for o in r.get("objects") or []
                 for f in (o.get("fields") or [{}])])
+        _sheet(wb, "Configuration", ("Device", "Section", "Kind", "Change", "Status",
+                                      "PRE", "POST", "Expected", "Note"),
+               [(r.get("device"), x.get("key"), x.get("kind"), x.get("change"),
+                 x.get("status"), "\n".join(x.get("removed") or []),
+                 "\n".join(x.get("added") or []), x.get("expected"), x.get("note"))
+                for r in cc["results"] for x in r.get("config") or []])
         _sheet(wb, "RAW differences", ("Device", "Command", "Line"),
                [(r.get("device"), r.get("command"), ln) for r in cc["results"]
                 for ln in r.get("raw_diff") or []])

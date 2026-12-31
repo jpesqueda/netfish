@@ -1,4 +1,5 @@
 """Single snapshot workflow: labels, not separate activity menus."""
+
 from __future__ import annotations
 
 from ..assurance.activity import validate_change_id

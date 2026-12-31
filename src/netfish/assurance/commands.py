@@ -545,17 +545,31 @@ def compare_commands(pre: Snapshot, post: Snapshot, *, policy: CommandPolicy | N
         if not (pb.connected and pa.connected):
             continue  # reported by the device-level comparison
         platform = pa.os or pb.os
-        for cmd in sorted(set(pb.commands) | set(pa.commands)):
+        config_cmd = "show running-config"
+        commands = set(pb.commands) | set(pa.commands)
+        if pb.backup is not None or pa.backup is not None or dev in pre.backups or dev in post.backups:
+            if platform.lower() in {"ios", "iosxe", "nxos", "eos"}:
+                commands.add(config_cmd)
+        for cmd in sorted(commands):
             cc = CommandComparison(device=dev, command=cmd, platform=platform)
             report.results.append(cc)
             eb, raw_b, ib, db, note_b = _side(pre, dev, cmd, platform)
             ea, raw_a, ia, da, note_a = _side(post, dev, cmd, platform)
+            if cmd == config_cmd:
+                if pb.backup is not None or dev in pre.backups:
+                    eb = pb.backup.status.value if pb.backup else "SUCCESS"
+                    raw_b = pre.backups.get(dev, "")
+                    ib, note_b = {}, "configuration backup used"
+                if pa.backup is not None or dev in post.backups:
+                    ea = pa.backup.status.value if pa.backup else "SUCCESS"
+                    raw_a = post.backups.get(dev, "")
+                    ia, note_a = {}, "configuration backup used"
             cc.execution = {"pre": eb, "post": ea}
             cc.parser = {"pre": ib, "post": ia}
             for side, note in (("PRE", note_b), ("POST", note_a)):
                 if note:
                     cc.warnings.append(f"{side}: {note}")
-            if cmd in evidence:
+            if cmd in evidence and cmd != config_cmd:
                 cc.status, cc.method = S.NOT_APPLICABLE, NONE
                 cc.reasons.append("saved as evidence only (profile): not compared")
                 continue
@@ -564,14 +578,17 @@ def compare_commands(pre: Snapshot, post: Snapshot, *, policy: CommandPolicy | N
                 cc.reasons.append(f"not supported/applicable on the device ({eb} / {ea})")
                 continue
             if eb != "SUCCESS" or ea != "SUCCESS":
+                if cmd == config_cmd:
+                    cc.method = CONFIG
                 cc.status = S.UNVERIFIED
                 cc.validation_status = "UNVERIFIED"
                 cc.reasons.append(f"missing evidence: PRE {eb or 'not collected'}, "
                                   f"POST {ea or 'not collected'}")
                 continue
             spec = get_registry().lookup(platform, cmd)
-            if spec is not None and spec.sensitive and "running-config" in spec.command:
-                _config_compare(cc, raw_b, raw_a)
+            if cmd == config_cmd or (spec is not None and spec.sensitive
+                                     and "running-config" in spec.command):
+                _config_compare(cc, raw_b, raw_a, policy)
                 continue
             sb, sa = ib.get("status"), ia.get("status")
             ospf_summary = (platform.lower() in {"ios", "iosxe"} and
@@ -648,19 +665,48 @@ def compare_commands(pre: Snapshot, post: Snapshot, *, policy: CommandPolicy | N
     return report
 
 
-def _config_compare(cc: CommandComparison, before: str, after: str) -> None:
-    from ..config_tree import compare_config
+def _config_compare(cc: CommandComparison, before: str, after: str,
+                    policy: CommandPolicy) -> None:
+    from ..config_tree import compare_config, parse_config
+    from ..status import looks_like_cli_error
 
-    cc.method = CONFIG
+    cc.method, cc.schema = CONFIG, "config.hierarchy.v2"
+    if (not before.strip() or not after.strip() or
+            looks_like_cli_error(before) or looks_like_cli_error(after) or
+            not parse_config(before) or not parse_config(after)):
+        cc.status = S.UNVERIFIED
+        cc.validation_status = "UNVERIFIED"
+        cc.reasons.append("missing or invalid configuration evidence")
+        return
     diffs = compare_config(before, after)
-    cc.config = [d.to_dict() for d in diffs]
     for d in diffs:
+        # Removals are warnings by default, FAIL only when a user rule requires it.
+        status = S.WARNING if d.removed or d.change == "removed" or d.reordered else S.CHANGE
+        rule = policy.rule_for(cc.device, cc.command, d.key, "configuration", d.change)
+        if rule:
+            status = S(rule.status)
+        expected = bool(rule and rule.expected)
+        note = (rule.reason if rule else "") or (
+            "configuration removed or replaced; review impact" if status is S.WARNING
+            else "configuration changed")
+        if d.reordered:
+            note = "ordered configuration changed sequence"
+        payload = d.to_dict()
+        payload.update(status=status.value, expected=expected, note=note)
+        cc.config.append(payload)
+        cc.objects.append(ObjectChange(d.key, d.change, status,
+                          fields=[FieldChange("configuration", d.removed, d.added,
+                                              significance="expected" if expected else
+                                              status.value.lower(), note=note)],
+                          note=note, expected=expected))
         cc.raw_diff.extend(f"- [{d.key}] {ln}" for ln in d.removed)
         cc.raw_diff.extend(f"+ [{d.key}] {ln}" for ln in d.added)
-    cc.counts.update({"sections_changed": len(diffs)})
-    cc.status = S.CHANGE if diffs else S.PASS
-    cc.validation_status = "NOT_EVALUATED"
-    cc.reasons.append("configuration compared per section (secrets masked)")
+        cc.counts[d.change] += 1
+    cc.counts["sections_changed"] = len(diffs)
+    cc.status = _rollup(cc)
+    cc.validation_status = "VERIFIED"
+    cc.reasons.append("hierarchical configuration diff; known secrets masked; "
+                      "review impact against operational checks")
 
 
 def _apply_rules_status(report: CommandAssuranceReport, policy: CommandPolicy) -> None:

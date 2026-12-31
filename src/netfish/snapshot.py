@@ -332,7 +332,7 @@ class Snapshot:
 
         known = set(list_features()) | {f for d in self.features.values() for f in d}
         out: dict[str, DeviceCapture] = {}
-        names = sorted(set(self.features) | set(self.commands) | set(self.errors))
+        names = sorted(set(self.features) | set(self.commands) | set(self.errors) | set(self.backups))
         for dev in names:
             rec = out[dev] = DeviceCapture(name=dev)
             errs = self.errors.get(dev, {})
@@ -340,6 +340,8 @@ class Snapshot:
                 rec.connect_status = _status_from_message(errs["connect"], "connect")
                 rec.error = errs["connect"]
                 continue
+            if dev in self.backups:
+                rec.backup = ItemCapture()
             for feat in self.features.get(dev, {}):
                 partial = {k.split(":", 1)[1]: v for k, v in errs.items()
                            if k.startswith(f"{feat}:")}
@@ -1718,15 +1720,24 @@ def compare(
         if pb.backup is not None or pa.backup is not None:
             if pb.backup is not None and pa.backup is not None and pb.backup.ok \
                     and pa.backup.ok:
-                report.config_diffs[dev] = text_diff(
-                    b.backups.get(dev, ""), a.backups.get(dev, ""), ignore=CONFIG_VOLATILE)
+                from .config_tree import compare_config
+                from .redaction import redact
+
+                left, right = b.backups.get(dev, ""), a.backups.get(dev, "")
+                legacy = text_diff(left, right, ignore=CONFIG_VOLATILE)
+                report.config_diffs[dev] = DiffResult([
+                    Change(d.kind, d.path,
+                           redact(d.before) if isinstance(d.before, str) else d.before,
+                           redact(d.after) if isinstance(d.after, str) else d.after)
+                    for d in legacy
+                ]) if compare_config(left, right) else DiffResult()
             else:
                 report.issues.extend(_side_issues(dev, "backup", "running-config",
                                                   pb.backup, pa.backup))
         evidence = set(b.evidence_only) | set(a.evidence_only)
         for cmd in sorted(set(pb.commands) | set(pa.commands)):
-            if cmd in evidence:
-                continue  # saved as evidence, never diffed
+            if cmd in evidence or " ".join(cmd.lower().split()) == "show running-config":
+                continue  # sensitive configuration is compared by the config engine
             ib, ia = pb.commands.get(cmd), pa.commands.get(cmd)
             if ib is not None and ia is not None and ib.ok and ia.ok:
                 from .rawnorm import normalize_raw_pair

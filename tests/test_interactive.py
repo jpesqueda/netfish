@@ -1,4 +1,5 @@
 """Regression tests for the simplified interactive workflow."""
+
 from __future__ import annotations
 
 import io
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from netfish.cli import main, _build
+from netfish.cli import _build, main
 from netfish.interactive import UI, run
 from netfish.interactive.common import run_cli
 from netfish.status import ExitCode

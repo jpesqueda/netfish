@@ -1,4 +1,5 @@
 """Offline parser tools; no collector or network access."""
+
 from __future__ import annotations
 
 from .common import run_cli, snapshot_path

@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Conservative Catalyst and Nexus operational models for assurance.
 
 Each object has a stable identity and separate state/telemetry fields.
@@ -42,7 +43,9 @@ class ShowClock(BaseParser):
     commands = ("show clock", "show clock detail")
 
     def cli(self, output: str, **kwargs: Any) -> dict[str, Any]:
-        rows = _lines(output)
+        from ..rawnorm import normalize_raw
+
+        rows = _lines(normalize_raw(output, command="show clock"))
         if not rows:
             raise ValueError("missing clock")
         m = re.fullmatch(r"([*.]?)\s*(\d{1,2}:\d\d:\d\d(?:\.\d+)?)\s+"
@@ -56,7 +59,7 @@ class ShowClock(BaseParser):
                 fields["time_source"] = line[15:]
             else:
                 fields["details"] = fields.get("details", "") + line + "\n"
-        return _model({"system": fields})
+        return {**_model({"system": fields}), "time": m[2]}
 
 
 class ShowMacTable(BaseParser):

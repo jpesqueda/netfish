@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Nexus operational tables used during data-center changes."""
 from __future__ import annotations
 

@@ -1026,7 +1026,9 @@ def _collect(args: argparse.Namespace) -> int:
 
     def collect() -> Any:
         draw = not args.no_progress and RichProgress.available()
-        ctx = RichProgress(tracker, title="NETFISH - CREATE SNAPSHOT" if standalone else f"NETFISH - {phase.upper()} ACTIVITY SNAPSHOT",
+        title = "NETFISH - CREATE SNAPSHOT" if standalone else (
+            f"NETFISH - {phase.upper()} ACTIVITY SNAPSHOT")
+        ctx = RichProgress(tracker, title=title,
                            info=[("Profile", profile.name if profile else "-"),
                                  ("Devices", len(devices)), ("Workers", args.workers)]
                            ) if draw else _null()

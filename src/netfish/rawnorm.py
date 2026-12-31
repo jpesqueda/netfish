@@ -235,7 +235,8 @@ def normalize_raw_pair(before: str, after: str, *, command: str,
             j, yage = bundled_b[event_key]
             if xage != yage:
                 normal = yage >= xage
-                telemetry.append({"object": f"Group {event_key[0]} / {event_key[1]} / {event_key[3]}",
+                obj = f"Group {event_key[0]} / {event_key[1]} / {event_key[3]}"
+                telemetry.append({"object": obj,
                                   "field": f"time since last port {event_key[2]}",
                                   "pre": xage, "post": yage, "delta": yage - xage,
                                   "status": "INFO" if normal else "WARNING",

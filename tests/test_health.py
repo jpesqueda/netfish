@@ -241,13 +241,11 @@ def test_parsers_test(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Non
     f.write_text("data\n", "utf-8")
     pytest.importorskip("netfish")  # genie absent in CI: no parser -> 4
     from netfish.genie_compat import genie_available
-    from netfish.parsing.selector import ntc_available
 
     if not genie_available():
-        # 0.3.2: the hybrid selector also tries NTC; an NTC template that finds nothing in
-        # arbitrary text is a PARSE_ERROR (1), no parser at all is INCOMPLETE (4)
+        # Native show clock now exists; garbage is a parse error, not missing coverage.
         assert main(["parsers", "test", "--os", "iosxe", "-c", "show clock", "-f",
-                     str(f)]) == (ExitCode.FAILED if ntc_available() else ExitCode.INCOMPLETE)
+                     str(f)]) == ExitCode.FAILED
         assert main(["parsers", "test", "--os", "iosxe", "-c", "show clock", "-f", str(f),
                      "--genie"]) == ExitCode.INVALID_INPUT
     assert main(["parsers", "test", "--os", "iosxe", "-c", "show clock", "-f",

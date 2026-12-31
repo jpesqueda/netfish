@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Regression fixtures for the Catalyst/Nexus native parser expansion."""
 from netfish.assurance.commands import compare_commands
 from netfish.parsing import get_selector

@@ -1,4 +1,5 @@
 """Offline, verified comparisons and exports from the same report model."""
+
 from __future__ import annotations
 
 import csv

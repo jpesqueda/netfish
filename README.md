@@ -557,3 +557,7 @@ python -m build
 ```
 
 Licensed under the Apache License 2.0. Netfish collects no telemetry.
+
+### Configuration assurance and Arista EOS (0.3.4)
+
+See the [configuration and EOS pilot guide](docs/configuration-assurance-0.3.4.md) for PRE/POST backups, section-level drift, and spine-leaf diagrams.
