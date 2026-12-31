@@ -170,7 +170,7 @@ class UI:
             value = self.ask(label, default, required=required)
             if not value:
                 return None
-            path = Path(value).expanduser()
+            path = Path(value.strip('"')).expanduser()
             if not must_exist or path.exists():
                 return path
             self.warn(f"{path} does not exist")

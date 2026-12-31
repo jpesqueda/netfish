@@ -47,7 +47,7 @@ S = SemanticStatus
 STRUCTURED, RAW, CONFIG, NONE = "STRUCTURED", "RAW", "CONFIG", "NONE"
 #: parser statuses whose data can be compared as a model
 _MODEL = ("PARSED", "VALID_EMPTY", "PARTIALLY_PARSED")
-_UNSUPPORTED = ("UNSUPPORTED", "NOT_APPLICABLE", "SKIPPED")
+_UNSUPPORTED = ("UNSUPPORTED", "COMMAND_NOT_SUPPORTED", "NOT_APPLICABLE")
 #: field values meaning "healthy" for the generic state heuristic
 _GOOD = {"up", "connected", "ok", "ready", "active", "full", "bndl", "yes", "true", "auth",
          "synchronized", "established", "in use", "forwarding", "fwd"}
@@ -215,13 +215,15 @@ class CommandComparison:
     counts: Counter[str] = field(default_factory=Counter)
     objects: list[ObjectChange] = field(default_factory=list)
     raw_diff: list[str] = field(default_factory=list)
+    telemetry: list[dict[str, Any]] = field(default_factory=list)
     config: list[dict[str, Any]] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     @property
     def changed(self) -> bool:
-        return bool(self.objects or self.raw_diff or self.config)
+        return bool(any(o.status is not S.PASS or o.expected for o in self.objects)
+                    or self.raw_diff or self.config)
 
     def to_dict(self) -> dict[str, Any]:
         return {"device": self.device, "command": self.command, "platform": self.platform,
@@ -231,6 +233,7 @@ class CommandComparison:
                 "counts": dict(self.counts),
                 "objects": [o.to_dict() for o in self.objects],
                 "raw_diff": list(self.raw_diff), "config": list(self.config),
+                "telemetry": list(self.telemetry),
                 "reasons": list(self.reasons), "warnings": list(self.warnings),
                 "changed": self.changed}
 
@@ -316,11 +319,21 @@ def _side(snap: Snapshot, dev: str, cmd: str, platform: str
     """
     rec = snap.records().get(dev)
     if rec is not None and cmd in rec.commands:
-        return (_exec_status(snap, dev, cmd), snap.commands.get(dev, {}).get(cmd, ""),
-                _parser_info(snap, dev, cmd), snap.parsed.get(dev, {}).get(cmd), None)
+        item_cap = rec.commands[cmd]
+        outputs = snap.commands.get(dev, {})
+        # The capture records the actual execution. A stale or skipped plan item
+        # must not override a successful collection, nor turn a failed one green.
+        status = item_cap.status.value
+        if item_cap.ok and cmd not in outputs:
+            status = "MISSING_DATA"
+        plan_status = _plan_status(snap, dev, cmd)
+        note = (f"collection plan {plan_status}; actual capture {status} used"
+                if plan_status and plan_status != status else None)
+        return (status, outputs.get(cmd, ""), _parser_info(snap, dev, cmd),
+                snap.parsed.get(dev, {}).get(cmd), note)
     raw = snap.raw.get(dev, {}).get(cmd)
     if raw is None:
-        st = _exec_status(snap, dev, cmd) if rec is not None else None
+        st = _plan_status(snap, dev, cmd) if rec is not None else None
         return (st if st and st != "SUCCESS" else None), "", {}, None, None
     from ..parsing import get_selector
 
@@ -332,18 +345,14 @@ def _side(snap: Snapshot, dev: str, cmd: str, platform: str
             "reused from learn-feature evidence and parsed at comparison time")
 
 
-def _exec_status(snap: Snapshot, dev: str, cmd: str) -> str | None:
-    """Detailed command status (plan item first, capture status otherwise)."""
+def _plan_status(snap: Snapshot, dev: str, cmd: str) -> str | None:
+    """Plan status is advisory; actual capture status takes precedence."""
     for item in (snap.plans.get(dev) or {}).get("items") or ():
         if cmd in (item.get("requested") or ()) or item.get("command") == cmd:
             st = item.get("status") or item.get("decision")
             if st:
                 return "SUCCESS" if st == "RUN" else str(st)
-    rec = snap.records().get(dev)
-    if rec is None or cmd not in rec.commands:
-        return None
-    item_cap = rec.commands[cmd]
-    return "SUCCESS" if item_cap.ok else item_cap.status.value
+    return None
 
 
 def _parser_info(snap: Snapshot, dev: str, cmd: str) -> dict[str, Any]:
@@ -407,7 +416,7 @@ def _compare_objects(cc: CommandComparison, pre: Any, post: Any, policy: Command
                 continue
             if (in_a != in_b) and not same_parser and not policy.strict_fields:
                 continue  # the other backend does not report this field
-            pol = extra_dyn.get(fld) or field_policy(entry, fld)
+            pol = extra_dyn.get(fld) or field_policy(entry, fld, command=cc.command)
             fc = FieldChange(fld, va, vb, pol)
             if policy.ignored(cc.command, key, fld):
                 fc.significance = "ignored"
@@ -459,9 +468,9 @@ def _compare_objects(cc: CommandComparison, pre: Any, post: Any, policy: Command
         relevant = sig - {"dynamic", "ignored", "counter"}
         if not relevant:
             cc.counts["unchanged"] += 1
-            if any(f.significance == "counter" for f in changes):
+            if any(f.significance in ("counter", "dynamic") for f in changes):
                 cc.objects.append(ObjectChange(key, "modified", S.PASS, changes[
-                    :MAX_FIELD_CHANGES], note="counters only"))
+                    :MAX_FIELD_CHANGES], note="telemetry only"))
             continue
         status = S.FAIL if "fail" in sig else S.WARNING if "warning" in sig else S.CHANGE
         expected = relevant == {"expected"}
@@ -506,11 +515,12 @@ def _rollup(cc: CommandComparison) -> SemanticStatus:
 
 def _raw_compare(cc: CommandComparison, before: str, after: str, policy: CommandPolicy
                  ) -> None:
-    from ..rawnorm import normalize_raw
+    from ..rawnorm import normalize_raw_pair
 
     rules = {k.lower(): v for k, v in policy.raw_rules.items()}.get(cc.command.lower(), [])
-    a = normalize_raw(before, command=cc.command, rules=rules).split("\n")
-    b = normalize_raw(after, command=cc.command, rules=rules).split("\n")
+    left, right, cc.telemetry = normalize_raw_pair(before, after, command=cc.command,
+                                                     platform=cc.platform, rules=rules)
+    a, b = left.split("\n"), right.split("\n")
     diff = [ln for ln in difflib.unified_diff(a, b, "PRE", "POST", n=0, lineterm="")
             if not ln.startswith(("---", "+++"))]
     cc.raw_diff = diff[:MAX_RAW_DIFF_LINES]
@@ -523,7 +533,8 @@ def _raw_compare(cc: CommandComparison, before: str, after: str, policy: Command
 def compare_commands(pre: Snapshot, post: Snapshot, *, policy: CommandPolicy | None = None
                      ) -> CommandAssuranceReport:
     from ..collection.registry import get_registry
-    from ..parsing.schemas import compatible, normalize_result
+    from ..parsing.ospf_summary import parse_ospf_summary
+    from ..parsing.schemas import NormalizedResult, compatible, normalize_result
 
     policy = policy or CommandPolicy()
     report = CommandAssuranceReport(policy=policy)
@@ -534,17 +545,31 @@ def compare_commands(pre: Snapshot, post: Snapshot, *, policy: CommandPolicy | N
         if not (pb.connected and pa.connected):
             continue  # reported by the device-level comparison
         platform = pa.os or pb.os
-        for cmd in sorted(set(pb.commands) | set(pa.commands)):
+        config_cmd = "show running-config"
+        commands = set(pb.commands) | set(pa.commands)
+        if pb.backup is not None or pa.backup is not None or dev in pre.backups or dev in post.backups:
+            if platform.lower() in {"ios", "iosxe", "nxos", "eos"}:
+                commands.add(config_cmd)
+        for cmd in sorted(commands):
             cc = CommandComparison(device=dev, command=cmd, platform=platform)
             report.results.append(cc)
             eb, raw_b, ib, db, note_b = _side(pre, dev, cmd, platform)
             ea, raw_a, ia, da, note_a = _side(post, dev, cmd, platform)
+            if cmd == config_cmd:
+                if pb.backup is not None or dev in pre.backups:
+                    eb = pb.backup.status.value if pb.backup else "SUCCESS"
+                    raw_b = pre.backups.get(dev, "")
+                    ib, note_b = {}, "configuration backup used"
+                if pa.backup is not None or dev in post.backups:
+                    ea = pa.backup.status.value if pa.backup else "SUCCESS"
+                    raw_a = post.backups.get(dev, "")
+                    ia, note_a = {}, "configuration backup used"
             cc.execution = {"pre": eb, "post": ea}
             cc.parser = {"pre": ib, "post": ia}
             for side, note in (("PRE", note_b), ("POST", note_a)):
                 if note:
                     cc.warnings.append(f"{side}: {note}")
-            if cmd in evidence:
+            if cmd in evidence and cmd != config_cmd:
                 cc.status, cc.method = S.NOT_APPLICABLE, NONE
                 cc.reasons.append("saved as evidence only (profile): not compared")
                 continue
@@ -553,18 +578,41 @@ def compare_commands(pre: Snapshot, post: Snapshot, *, policy: CommandPolicy | N
                 cc.reasons.append(f"not supported/applicable on the device ({eb} / {ea})")
                 continue
             if eb != "SUCCESS" or ea != "SUCCESS":
+                if cmd == config_cmd:
+                    cc.method = CONFIG
                 cc.status = S.UNVERIFIED
                 cc.validation_status = "UNVERIFIED"
                 cc.reasons.append(f"missing evidence: PRE {eb or 'not collected'}, "
                                   f"POST {ea or 'not collected'}")
                 continue
             spec = get_registry().lookup(platform, cmd)
-            if spec is not None and spec.sensitive and "running-config" in spec.command:
-                _config_compare(cc, raw_b, raw_a)
+            if cmd == config_cmd or (spec is not None and spec.sensitive
+                                     and "running-config" in spec.command):
+                _config_compare(cc, raw_b, raw_a, policy)
                 continue
             sb, sa = ib.get("status"), ia.get("status")
+            ospf_summary = (platform.lower() in {"ios", "iosxe"} and
+                            " ".join(cmd.lower().split()) == "show ip ospf database")
+            if ospf_summary:
+                from ..rawnorm import normalize_raw
+
+                before_lsas = parse_ospf_summary(normalize_raw(raw_b, command=cmd))
+                after_lsas = parse_ospf_summary(normalize_raw(raw_a, command=cmd))
+                if before_lsas is not None and after_lsas is not None:
+                    cc.method, cc.schema = STRUCTURED, "ospf.database.summary.v1"
+                    cc.reasons.append("LSA summary compared from saved RAW; stored parser "
+                                      "evidence is unchanged. LSA body is not validated.")
+                    parser = "netfish:ospf_summary"
+                    _compare_objects(
+                        cc, NormalizedResult(cc.schema, parser, before_lsas),
+                        NormalizedResult(cc.schema, parser, after_lsas), policy, True)
+                    cc.status = _rollup(cc)
+                    cc.validation_status = "VERIFIED"
+                    continue
+                cc.warnings.append("unrecognized OSPF summary format; using conservative RAW "
+                                   "comparison instead of incomplete generic row identity")
             structured = False
-            if sb in _MODEL and sa in _MODEL:
+            if not ospf_summary and sb in _MODEL and sa in _MODEL:
                 nb = normalize_result(platform, cmd, ib.get("parser"), db if db is not None
                                       else {})
                 na = normalize_result(platform, cmd, ia.get("parser"), da if da is not None
@@ -617,19 +665,48 @@ def compare_commands(pre: Snapshot, post: Snapshot, *, policy: CommandPolicy | N
     return report
 
 
-def _config_compare(cc: CommandComparison, before: str, after: str) -> None:
-    from ..config_tree import compare_config
+def _config_compare(cc: CommandComparison, before: str, after: str,
+                    policy: CommandPolicy) -> None:
+    from ..config_tree import compare_config, parse_config
+    from ..status import looks_like_cli_error
 
-    cc.method = CONFIG
+    cc.method, cc.schema = CONFIG, "config.hierarchy.v2"
+    if (not before.strip() or not after.strip() or
+            looks_like_cli_error(before) or looks_like_cli_error(after) or
+            not parse_config(before) or not parse_config(after)):
+        cc.status = S.UNVERIFIED
+        cc.validation_status = "UNVERIFIED"
+        cc.reasons.append("missing or invalid configuration evidence")
+        return
     diffs = compare_config(before, after)
-    cc.config = [d.to_dict() for d in diffs]
     for d in diffs:
+        # Removals are warnings by default, FAIL only when a user rule requires it.
+        status = S.WARNING if d.removed or d.change == "removed" or d.reordered else S.CHANGE
+        rule = policy.rule_for(cc.device, cc.command, d.key, "configuration", d.change)
+        if rule:
+            status = S(rule.status)
+        expected = bool(rule and rule.expected)
+        note = (rule.reason if rule else "") or (
+            "configuration removed or replaced; review impact" if status is S.WARNING
+            else "configuration changed")
+        if d.reordered:
+            note = "ordered configuration changed sequence"
+        payload = d.to_dict()
+        payload.update(status=status.value, expected=expected, note=note)
+        cc.config.append(payload)
+        cc.objects.append(ObjectChange(d.key, d.change, status,
+                          fields=[FieldChange("configuration", d.removed, d.added,
+                                              significance="expected" if expected else
+                                              status.value.lower(), note=note)],
+                          note=note, expected=expected))
         cc.raw_diff.extend(f"- [{d.key}] {ln}" for ln in d.removed)
         cc.raw_diff.extend(f"+ [{d.key}] {ln}" for ln in d.added)
-    cc.counts.update({"sections_changed": len(diffs)})
-    cc.status = S.CHANGE if diffs else S.PASS
-    cc.validation_status = "NOT_EVALUATED"
-    cc.reasons.append("configuration compared per section (secrets masked)")
+        cc.counts[d.change] += 1
+    cc.counts["sections_changed"] = len(diffs)
+    cc.status = _rollup(cc)
+    cc.validation_status = "VERIFIED"
+    cc.reasons.append("hierarchical configuration diff; known secrets masked; "
+                      "review impact against operational checks")
 
 
 def _apply_rules_status(report: CommandAssuranceReport, policy: CommandPolicy) -> None:

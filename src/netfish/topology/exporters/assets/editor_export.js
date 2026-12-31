@@ -403,6 +403,15 @@
       ((model.original.assurance || {}).checks || []).filter(x => (x.devices || [])
         .every(i => ids.has(i))).map(x => [x.status, x.category, x.check,
         (x.devices || []).join(', '), x.message]));
+    return workbookSheets(sheets);
+  }
+
+  // Reuse the same native, formula-safe XLSX writer for individual report tables.
+  function tableWorkbook(name, headers, rows) {
+    return workbookSheets([[name, headers, rows]]);
+  }
+
+  function workbookSheets(sheets) {
     const X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
     const M = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
     const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -591,6 +600,6 @@
       text.replace(/@@[A-Z]+@@/g, k => fill[k])]));
   }
 
-  return {svg, drawio, workbook, vsdx, zip, nodeVisual, linkColor, linkDashed, linkLabels,
+  return {svg, drawio, workbook, tableWorkbook, vsdx, zip, nodeVisual, linkColor, linkDashed, linkLabels,
     nodeLines, parallel, curve, along, groups, label, shortIf, clean, esc};
 });

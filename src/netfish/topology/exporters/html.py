@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Offline interactive topology viewer + topology/assurance report (0.3.2).
 
 One self-contained HTML file: no CDN, no external fonts, scripts or images. The
@@ -23,6 +24,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from ..classify import category_label
 from ..models import NetworkTopology, TopologyLink
 from .common import (
     DiagramOptions,
@@ -80,6 +82,7 @@ def _data(topo: NetworkTopology, opts: DiagramOptions) -> dict[str, Any]:
                                            *n.addresses) if x).lower()
         nodes.append({"id": n.id, "h": _s(n.hostname or n.id, 80), "ip": _s(n.management_ip),
                       "model": _s(model, 60), "type": n.device_type, "role": n.role,
+                      "category": n.category or "unknown",
                       "site": _s(n.site), "group": _s(n.group), "vendor": _s(n.vendor),
                       "family": _s(n.family), "verified": n.verified, "reach": n.reachability,
                       "conf": n.confidence, "inv": n.in_inventory or n.manual or opts.all_devices,
@@ -104,6 +107,7 @@ def _data(topo: NetworkTopology, opts: DiagramOptions) -> dict[str, Any]:
             "layouts": topo.layouts or {topo.layout: {n.id: n.position or {"x": 0, "y": 0}
                                                       for n in topo.nodes.values()}},
             "roles": sorted({n.role for n in topo.nodes.values()}),
+            "categories": sorted({n.category or "unknown" for n in topo.nodes.values()}),
             "nodes": nodes, "links": links}
 
 
@@ -123,13 +127,24 @@ def _st(status: Any) -> str:
 
 
 def _table(title: str, headers: list[str], rows: list[list[str]], note: str = "",
-           anchor: str = "") -> str:
+           anchor: str = "", *, devices: list[tuple[str, ...]] | None = None,
+           excel: bool = False) -> str:
     head = "".join(f"<th>{escape(h)}</th>" for h in headers)
-    body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows) or \
-        f'<tr><td colspan="{len(headers)}" class="muted">none</td></tr>'
+    body_rows = []
+    for i, r in enumerate(rows):
+        attrs = ""
+        if devices is not None:
+            encoded = escape(json.dumps(devices[i], ensure_ascii=False), quote=True)
+            attrs = f' data-devices="{encoded}"'
+        body_rows.append(f"<tr{attrs}>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>")
+    body = "".join(body_rows) or (
+        f'<tr data-empty="true"><td colspan="{len(headers)}" class="muted">none</td></tr>')
     note_html = f'<p class="muted">{escape(note)}</p>' if note else ""
+    button = (f'<button class="table-export" type="button" data-excel="{escape(anchor)}" '
+              f'title="Export visible rows to Excel">Export Excel (.xlsx)</button>'
+              if excel else "")
     return (f'<section class="tables" id="{escape(anchor)}"><h2>{escape(title)} '
-            f'<span class="muted">({len(rows)})</span></h2>{note_html}'
+            f'<span class="muted" data-table-count>({len(rows)})</span>{button}</h2>{note_html}'
             f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></section>")
 
 
@@ -150,22 +165,25 @@ def report_tables(topo: NetworkTopology) -> str:
     """Server-side escaped tables of the topology and assurance report."""
     a = topo.assurance or {}
     parts = []
+    nodes = sorted(topo.nodes.values(), key=lambda n: n.id)
+    physical, logical = topo.physical_links(), topo.logical_links()
     parts.append(_table("Device inventory", ["Device", "Hostname", "Mgmt IP", "Vendor", "Model",
-                                             "OS version", "Serial", "Role", "Role source",
+                                             "OS version", "Serial", "Category", "Role", "Role source",
                                              "Site", "Discovery", "Confidence"],
                         [[_e(n.id), _e(n.hostname), _e(n.management_ip), _e(n.vendor),
-                          _e(n.model), _e(n.os_version), _e(n.serial), _e(n.role),
+                          _e(n.model), _e(n.os_version), _e(n.serial),
+                          _e(category_label(n.category)), _e(n.role),
                           _e(n.role_source), _e(n.site), _e(n.reachability), _e(n.confidence)]
-                         for n in sorted(topo.nodes.values(), key=lambda n: n.id)],
-                        anchor="devices"))
+                         for n in nodes], anchor="devices",
+                        devices=[(n.id,) for n in nodes], excel=True))
     hdr = ["Device A", "Interface A", "Device B", "Interface B", "Kind", "Discovery",
            "Validation", "Speed", "Oper A / B", "Port-channel", "Protocols", "Notes"]
-    parts.append(_table("Physical links", hdr, [_link_row(lk) for lk in topo.physical_links()],
+    parts.append(_table("Physical links", hdr, [_link_row(lk) for lk in physical],
                         "Discovery (CONFIRMED / INFERRED / UNVERIFIED / CONFLICT) says how sure "
                         "the link is; Validation says whether both ends agree.",
-                        anchor="physical"))
-    parts.append(_table("Logical links", hdr, [_link_row(lk) for lk in topo.logical_links()],
-                        anchor="logical"))
+                        anchor="physical", devices=[lk.devices for lk in physical], excel=True))
+    parts.append(_table("Logical links", hdr, [_link_row(lk) for lk in logical],
+                        anchor="logical", devices=[lk.devices for lk in logical], excel=True))
     parts.append(_table("Port-channels", ["Device", "Port-channel", "Members", "Active",
                                           "Failed", "Neighbors", "Redundancy",
                                           "Device redundancy", "Status"],
@@ -175,7 +193,8 @@ def report_tables(topo: NetworkTopology) -> str:
                           _e(b.get("active_members")), _e(b.get("failed_members")),
                           _e(", ".join(b.get("neighbors") or [])), _e(b.get("redundancy")),
                           _e(b.get("device_redundancy")), _st(b.get("status"))]
-                         for b in a.get("port_channels") or []], anchor="port-channels"))
+                         for b in a.get("port_channels") or []], anchor="port-channels",
+                        devices=[(b["device"],) for b in a.get("port_channels") or []]))
     parts.append(_table("Redundancy", ["Device", "Role", "Upstream devices", "Uplinks",
                                        "Connectivity", "Physical", "Device", "Status",
                                        "Message"],
@@ -187,34 +206,27 @@ def report_tables(topo: NetworkTopology) -> str:
                           _e(r["device_redundancy"]), _st(r["status"]), _e(r["message"], 500)]
                          for r in a.get("redundancy") or []],
                         "Four links to the same upstream device are link redundancy, not "
-                        "device redundancy.", anchor="redundancy"))
-    parts.append(_table("Cross-device findings", ["Status", "Category", "Check", "Devices",
-                                                  "Message", "A", "B", "Evidence"],
-                        [[_st(f["status"]), _e(f["category"]), _e(f["check"]),
-                          _e(", ".join(f["devices"])), _e(f["message"], 600), _e(f.get("a")),
-                          _e(f.get("b")), _e(", ".join(f.get("evidence") or []))]
-                         for f in a.get("findings") or []],
-                        f"{a.get('passed_checks', 0)} checks passed (not listed).",
-                        anchor="findings"))
-    parts.append(_table("Possible risks (graph analysis)", ["Kind", "Devices", "Status",
-                                                             "Message"],
-                        [[_e(r["kind"]), _e(", ".join(r["devices"])), _st(r["status"]),
-                          _e(r["message"], 500)] for r in a.get("risks") or []],
-                        "Computed from the observed links only: a missing link in the evidence "
-                        "can look like a single point of failure.", anchor="risks"))
+                        "device redundancy.", anchor="redundancy",
+                        devices=[(r["device"],) for r in a.get("redundancy") or []]))
     parts.append(_table("Unverified devices", ["Device", "Discovery", "Seen by"],
                         [[_e(n), _e(topo.nodes[n].reachability),
                           _e(", ".join(sorted({d for lk in topo.links if n in lk.devices
                                                for d in lk.devices if d != n})))]
-                         for n in topo.unverified_devices()], anchor="unverified"))
+                         for n in topo.unverified_devices()], anchor="unverified",
+                        devices=[(n,) for n in topo.unverified_devices()]))
     parts.append(_table("Warnings", ["Warning"], [[_e(w, 800)] for w in topo.warnings],
                         anchor="warnings"))
     return "\n".join(parts)
 
 
 def render(topo: NetworkTopology, opts: DiagramOptions) -> str:
+    # Reuse the editor's offline native Visio/XLSX writer, not an image or CSV.
+    from .editor import asset, meta
+
     data = _data(topo, opts)
-    js, css = JS, CSS
+    doc = topo.to_dict()
+    exports = {"meta": meta(), "nodes": doc["nodes"], "links": doc["links"]}
+    js, css = "\n".join((asset("editor_core.js"), asset("editor_export.js"), JS)), CSS
     csp = (f"default-src 'none'; script-src '{_sha(js)}'; style-src '{_sha(css)}'; "
            "img-src data: blob:; base-uri 'none'; form-action 'none'")
     summary = topo.summary()
@@ -235,6 +247,10 @@ def render(topo: NetworkTopology, opts: DiagramOptions) -> str:
         return "".join(f'<label><input type="checkbox" data-f="{kind}" value="{escape(v)}" '
                        f"checked> {escape(v)}</label>" for v in values)
 
+    category_checks = "".join(
+        f'<label><input type="checkbox" data-f="categories" value="{escape(cat)}" checked>'
+        f' {escape(category_label(cat, plural=True))} ({sum(n["category"] == cat for n in data["nodes"])})</label>'
+        for cat in data["categories"])
     source = topo.source or {}
     src = " ".join(f"{k}: {source[k]}" for k in ("kind", "path", "label", "change_id")
                    if source.get(k) not in (None, ""))
@@ -266,6 +282,10 @@ def render(topo: NetworkTopology, opts: DiagramOptions) -> str:
 <option value="family">family</option><option value="group">group</option></select></label>
 <button id="nf-collapse" type="button">Collapse groups</button>
 <button id="nf-expand" type="button">Expand groups</button>
+<details class="filters"><summary>Device categories <span id="nf-category-count"></span></summary>
+<div><button id="nf-category-all" type="button">Show all</button>
+<button id="nf-category-none" type="button">Hide all</button>
+{category_checks}</div></details>
 <details class="filters"><summary>Roles</summary><div>{checks("roles", data["roles"])}</div>
 </details>
 <details class="filters"><summary>Discovery</summary><div>{checks("disc", ["CONFIRMED",
@@ -282,6 +302,8 @@ def render(topo: NetworkTopology, opts: DiagramOptions) -> str:
 <button id="nf-fit" type="button">Fit</button>
 <button id="nf-reset" type="button">Reset layout</button>
 <button id="nf-save" type="button">Save positions</button>
+<button id="nf-visio" type="button" title="Export current devices, links and positions (groups expanded)">Export Visio (.vsdx)</button>
+<span id="nf-export-status" role="status" class="muted"></span>
 <button id="nf-theme" type="button">Dark / light</button>
 <span id="nf-count" class="muted"></span>
 </div>
@@ -293,6 +315,7 @@ rearrange; "Save positions" downloads positions.json for <code>--positions</code
 </div>
 {report_tables(topo)}
 <script type="application/json" id="nf-data">{_json_for_script(data)}</script>
+<script type="application/json" id="nf-export">{_json_for_script(exports)}</script>
 <script>{js}</script>
 </body></html>
 """

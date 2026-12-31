@@ -59,6 +59,12 @@ _SECRET_PATTERNS: list[tuple[re.Pattern[str], str]] = [
      r"\1\2 ***"),
     (re.compile(r"(?im)^([ \t]+key)([ \t]+[0-7])?[ \t]+(?!chain\b)(?!\d+[ \t]*$)\S+"),
      r"\1\2 ***"),
+    # EOS named hash algorithms (do not expose the hash after the algorithm).
+    (re.compile(r"(?i)\b(secret|password)([ \t]+(?:sha512|sha256|md5))[ \t]+\S+"),
+     r"\1\2 ***"),
+    # Plain line passwords (IOS line blocks).
+    (re.compile(r"(?im)^([ \t]+password)[ \t]+(?!\d{1,2}[ \t])\S+"),
+     r"\1 ***"),
     # Cisco config: "secret 9 $9$...", "password 7 0822...", "key 7 ..."
     (re.compile(r"(?i)(?<![\w-])(secret|password|key)([ \t]+\d{1,2})[ \t]+(?!\*\*\*)\S+"),
      r"\1\2 ***"),

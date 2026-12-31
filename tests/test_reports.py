@@ -17,7 +17,7 @@ from netfish.cli import main
 from netfish.exceptions import NetfishError
 from netfish.reports import build_report, write_reports
 from netfish.reports.excel import safe_cell
-from netfish.reports.html import render_html
+from netfish.reports.html import render_legacy_html as render_html
 from netfish.reports.junit import render_junit
 from netfish.snapshot import DeviceCapture, ItemCapture, Snapshot
 from netfish.status import CaptureStatus

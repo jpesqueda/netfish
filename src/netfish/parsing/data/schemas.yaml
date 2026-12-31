@@ -20,7 +20,7 @@
 # Backends: native, genie_native, genie (optional), ntc, user.
 
 - command: show interfaces status
-  platforms: [ios, iosxe]
+  platforms: [ios, iosxe, eos]
   schema: interfaces.status.v1
   primary_key: [interface]
   kind: state
@@ -32,7 +32,7 @@
     ntc: {map: {port: interface, name: description, status: oper_status, vlan_id: vlan, speed: speed_mbps}, drop: [fc_mode]}
 
 - command: show interfaces description
-  platforms: [ios, iosxe]
+  platforms: [ios, iosxe, eos]
   schema: interfaces.description.v1
   primary_key: [interface]
   kind: state
@@ -110,12 +110,12 @@
     ntc: {map: {neighbor_name: device_id, neighbor_interface: remote_interface, mgmt_address: management_addresses, neighbor_description: software_version}}
 
 - command: show lldp neighbors detail
-  platforms: [ios, iosxe]
+  platforms: [ios, iosxe, eos]
   schema: lldp.neighbors.v1
   primary_key: [local_interface, system_name, port_id]
   kind: neighbor
   fields: {local_interface: interface, port_id: interface, system_name: text, chassis_id: mac}
-  dynamic: {time_remaining: volatile, holdtime: volatile}
+  dynamic: {time_remaining: volatile, holdtime: volatile, age: volatile}
   removed: WARNING
   sources:
     native: {path: "neighbors.{_}"}
@@ -315,6 +315,491 @@
   schema: system.clock.v1
   primary_key: [timezone]
   kind: system
-  dynamic: {time: volatile, dayweek: volatile, day: volatile, month: volatile, year: volatile}
+  dynamic: {time: volatile, dayweek: volatile, day: volatile, month: volatile, year: volatile, clock: volatile}
   sources:
     ntc: {}
+    native: {path: "objects.{_}"}
+
+- command: show etherchannel detail
+  platforms: [ios, iosxe]
+  schema: etherchannel.detail.v1
+  primary_key: [object]
+  kind: state
+  dynamic: {partner_age: volatile, state_age_seconds: uptime, channel_age_seconds: uptime, last_bundle_age_seconds: uptime, last_unbundle_age_seconds: uptime, load: gauge}
+  critical: [{field: bundled, from: [true], status: WARNING}, {field: local_state, from: [bndl], status: WARNING}, {field: ec_state, from: [Active], status: WARNING}]
+  removed: WARNING
+  sources:
+    native: {path: "objects.{object}"}
+
+- command: show lacp counters
+  platforms: [ios, iosxe]
+  schema: lacp.counters.v1
+  primary_key: [object]
+  kind: counters
+  dynamic: {lacp_sent: counter, lacp_received: counter, marker_sent: counter, marker_received: counter, marker_response_sent: counter, marker_response_received: counter, packet_errors: error_counter}
+  removed: WARNING
+  sources:
+    native: {path: "objects.{object}"}
+
+- command: show ip protocols
+  platforms: [ios, iosxe]
+  schema: ip.protocols.v1
+  primary_key: [object]
+  kind: state
+  dynamic: {last_update: volatile}
+  removed: WARNING
+  sources:
+    native: {path: "objects.{object}"}
+
+- command: show spanning-tree blockedports
+  platforms: [ios, iosxe]
+  schema: stp.blockedports.v1
+  primary_key: [object]
+  kind: state
+  sources:
+    native: {path: "objects.{object}"}
+
+# --- Catalyst / Nexus native operational models ---
+- command: show clock detail
+  platforms: &id001
+  - ios
+  - iosxe
+  - nxos
+  schema: cisco.clock.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  dynamic:
+    clock: volatile
+- command: show mac address-table
+  platforms: *id001
+  schema: cisco.mac.v1
+  primary_key:
+  - object
+  kind: table
+  sources:
+    native:
+      path: objects.{object}
+  dynamic:
+    age: volatile
+- command: show mac address-table dynamic
+  platforms: *id001
+  schema: cisco.mac.v1
+  primary_key:
+  - object
+  kind: table
+  sources:
+    native:
+      path: objects.{object}
+  dynamic:
+    age: volatile
+- command: show mac address-table static
+  platforms: *id001
+  schema: cisco.mac.v1
+  primary_key:
+  - object
+  kind: table
+  sources:
+    native:
+      path: objects.{object}
+  dynamic:
+    age: volatile
+- command: show spanning-tree
+  platforms: *id001
+  schema: cisco.stp.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  removed: WARNING
+  critical:
+  - field: state
+    from:
+    - FWD
+    status: WARNING
+- command: show spanning-tree detail
+  platforms: &id002
+  - ios
+  - iosxe
+  schema: cisco.stp.detail.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  dynamic:
+    last_topology_change: volatile
+    topology_changes: error_counter
+    forwarding_transitions: error_counter
+    bpdu_sent: counter
+    bpdu_received: counter
+  removed: WARNING
+- command: show spanning-tree inconsistentports
+  platforms: *id001
+  schema: cisco.stp.inconsistent.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+- command: show ip ospf interface brief
+  platforms: *id002
+  schema: cisco.ospf.interfaces.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  removed: WARNING
+- command: show ip ospf database
+  platforms: *id002
+  schema: cisco.ospf.database.summary.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  dynamic:
+    age: volatile
+  removed: WARNING
+- command: show standby
+  platforms: *id002
+  schema: cisco.hsrp.detail.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  dynamic:
+    last_state_change: volatile
+    next_hello: volatile
+    active_expires: volatile
+    standby_expires: volatile
+    state_changes: error_counter
+  removed: WARNING
+  critical:
+  - field: state
+    from:
+    - Active
+    - Standby
+    status: WARNING
+- command: show vtp status
+  platforms: *id002
+  schema: cisco.vtp.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+- command: show vrf
+  platforms: *id001
+  schema: cisco.vrf.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  removed: WARNING
+- command: show cdp neighbors
+  platforms: *id001
+  schema: cisco.cdp.summary.v1
+  primary_key:
+  - object
+  kind: neighbor
+  sources:
+    native:
+      path: objects.{object}
+  dynamic:
+    holdtime: volatile
+  removed: WARNING
+- command: show lldp neighbors
+  platforms: *id001
+  schema: cisco.lldp.summary.v1
+  primary_key:
+  - object
+  kind: neighbor
+  sources:
+    native:
+      path: objects.{object}
+  dynamic:
+    holdtime: volatile
+  removed: WARNING
+- command: show module
+  platforms: *id001
+  schema: cisco.module.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  removed: WARNING
+  critical:
+  - field: status
+    from:
+    - ok
+    - active
+    - ok*
+    status: WARNING
+- command: show ip route summary
+  platforms: *id002
+  schema: cisco.routes.summary.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  dynamic:
+    overhead: gauge
+    memory_bytes: gauge
+- command: show redundancy
+  platforms: *id002
+  schema: cisco.redundancy.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  dynamic:
+    system_uptime: uptime
+    available_system_uptime: uptime
+    time_since_last_switchover: uptime
+    uptime_in_current_state: uptime
+    last_switchover: volatile
+- command: show redundancy states
+  platforms: *id002
+  schema: cisco.redundancy.states.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  dynamic:
+    system_uptime: uptime
+    available_system_uptime: uptime
+    time_since_last_switchover: uptime
+    uptime_in_current_state: uptime
+- command: show vpc
+  platforms: &id003
+  - nxos
+  schema: cisco.vpc.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  removed: WARNING
+  critical:
+  - field: status
+    from:
+    - up
+    status: WARNING
+  - field: consistency
+    from:
+    - success
+    status: WARNING
+- command: show vpc brief
+  platforms: *id003
+  schema: cisco.vpc.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  removed: WARNING
+  critical:
+  - field: status
+    from:
+    - up
+    status: WARNING
+  - field: consistency
+    from:
+    - success
+    status: WARNING
+- command: show port-channel summary
+  platforms: *id003
+  schema: cisco.portchannel.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  removed: WARNING
+  critical:
+  - field: status
+    from:
+    - up
+    status: WARNING
+  - field: bundled
+    from:
+    - true
+    status: WARNING
+- command: show nve peers
+  platforms: *id003
+  schema: cisco.nve.peers.v1
+  primary_key:
+  - object
+  kind: neighbor
+  sources:
+    native:
+      path: objects.{object}
+  dynamic:
+    uptime: uptime
+  removed: WARNING
+  critical:
+  - field: state
+    from:
+    - Up
+    - up
+    status: WARNING
+- command: show nve vni
+  platforms: *id003
+  schema: cisco.nve.vni.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  removed: WARNING
+  critical:
+  - field: state
+    from:
+    - Up
+    - up
+    status: WARNING
+- command: show fex
+  platforms: *id003
+  schema: cisco.fex.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  removed: WARNING
+  critical:
+  - field: state
+    from:
+    - Online
+    status: WARNING
+- command: show interface status
+  platforms: *id003
+  schema: cisco.interface.status.v1
+  primary_key:
+  - object
+  kind: state
+  sources:
+    native:
+      path: objects.{object}
+  removed: WARNING
+  critical:
+  - field: status
+    from:
+    - connected
+    status: WARNING
+
+# --- EOS fabric-specific models ---
+- command: show lldp neighbors
+  platforms: [eos]
+  schema: eos.lldp.summary.v1
+  primary_key: [object]
+  kind: neighbor
+  sources: {native: {path: "objects.{object}"}}
+  dynamic: {holdtime: volatile}
+  removed: WARNING
+- command: show interfaces counters errors
+  platforms: [eos]
+  schema: eos.interface.errors.v1
+  primary_key: [object]
+  kind: counters
+  sources: {native: {path: "objects.{object}"}}
+  dynamic: {fcs_errors: error_counter, alignment_errors: error_counter, symbol_errors: error_counter, rx_errors: error_counter, tx_errors: error_counter, runts: error_counter, giants: error_counter}
+- command: show mlag
+  platforms: [eos]
+  schema: eos.mlag.v1
+  primary_key: [object]
+  kind: state
+  sources: {native: {path: "objects.{object}"}}
+  critical: [{field: state, from: [Active, active], status: WARNING}, {field: peer_link_status, from: [Up, up], status: WARNING}]
+- command: show mlag interfaces
+  platforms: [eos]
+  schema: eos.mlag.interfaces.v1
+  primary_key: [object]
+  kind: state
+  sources: {native: {path: "objects.{object}"}}
+  critical: [{field: state, from: [active-full], status: WARNING}]
+  removed: WARNING
+- command: show vxlan vtep
+  platforms: [eos]
+  schema: eos.vxlan.vtep.v1
+  primary_key: [object]
+  kind: neighbor
+  sources: {native: {path: "objects.{object}"}}
+  removed: WARNING
+- command: show port-channel summary
+  platforms: [eos]
+  schema: eos.portchannel.v1
+  primary_key: [object]
+  kind: state
+  sources: {native: {path: "objects.{object}"}}
+  critical: [{field: bundled, from: [true], status: WARNING}]
+  removed: WARNING
+
+- command: show mac address-table
+  platforms: [eos]
+  schema: eos.mac.table.v1
+  primary_key: [object]
+  kind: table
+  sources: {native: {path: "objects.{object}"}}
+  dynamic: {moves: counter, last_move: volatile}
+
+- command: show mac address-table dynamic
+  platforms: [eos]
+  schema: eos.mac.table.v1
+  primary_key: [object]
+  kind: table
+  sources: {native: {path: "objects.{object}"}}
+  dynamic: {moves: counter, last_move: volatile}
+
+- command: show mac address-table static
+  platforms: [eos]
+  schema: eos.mac.table.v1
+  primary_key: [object]
+  kind: table
+  sources: {native: {path: "objects.{object}"}}
+  dynamic: {moves: counter, last_move: volatile}
+
+- command: show vrf
+  platforms: [eos]
+  schema: eos.vrf.v1
+  primary_key: [object]
+  kind: state
+  sources: {native: {path: "objects.{object}"}}
+  removed: WARNING
+
+- command: show vxlan vni
+  platforms: [eos]
+  schema: eos.vxlan.vni.v1
+  primary_key: [object]
+  kind: state
+  sources: {native: {path: "objects.{object}"}}
+  removed: WARNING

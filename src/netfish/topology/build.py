@@ -837,9 +837,26 @@ def inputs_from_snapshot(snap: Snapshot, sites: Mapping[str, str] | None = None
                          ) -> list[DeviceInput]:
     out = []
     for name, rec in sorted(snap.records().items()):
+        features = dict(snap.features.get(name) or {})
+        # Reuse only successful EOS LLDP captures from custom-command snapshots.
+        if rec.os == "eos" and not features.get("lldp"):
+            from ..parsing import get_selector
+
+            for cmd, key in (("show lldp neighbors detail", "neighbors"),
+                             ("show lldp neighbors", "objects")):
+                item = rec.commands.get(cmd)
+                raw = snap.commands.get(name, {}).get(cmd)
+                if item is None or not item.ok or raw is None:
+                    continue
+                parsed = get_selector().parse("eos", cmd, raw)
+                if parsed.status.has_data and isinstance(parsed.data, dict):
+                    neighbors = parsed.data.get(key)
+                    if isinstance(neighbors, dict) and neighbors:
+                        features["lldp"] = neighbors
+                        break
         out.append(DeviceInput(
             name=name, os=rec.os, identity=dict((snap.identities or {}).get(name) or {}),
-            features=dict(snap.features.get(name) or {}), collected=bool(rec.connected),
+            features=features, collected=bool(rec.connected),
             error=rec.error, site=(sites or {}).get(name),
             connect_status=getattr(rec.connect_status, "value", rec.connect_status),
             collection_status=_collection_status(rec)))

@@ -169,6 +169,9 @@ def looks_like_empty_table(output: str) -> bool:
     lines = data_lines(output)
     if not lines:
         return True
+    if any(re.fullmatch(r"\s*Number of blocked ports \(segments\) in the system\s*:\s*0\s*",
+                        ln) for ln in lines):
+        return True
     if any(_EMPTY_SENTENCE.search(ln) for ln in lines):
         return True
     _cov, rows = table_coverage(output, {})

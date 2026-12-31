@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import zipfile
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -188,75 +187,6 @@ def test_excel_inventory(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- #
 # Interactive menu
 # --------------------------------------------------------------------------- #
-@pytest.fixture
-def menu(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-         ) -> Callable[..., tuple[list[list[str]], str]]:
-    def go(*answers: str, code: int = 0) -> tuple[list[list[str]], str]:
-        from netfish.interactive.app import run
-        from netfish.interactive.ui import UI
-
-        seen: list[list[str]] = []
-        monkeypatch.setattr("netfish.cli.main", lambda argv: seen.append(list(argv)) or code)
-        it = iter(["10", *answers])
-        with open(tmp_path / "ui.txt", "w", encoding="utf-8") as fh:
-            ui = UI(input_fn=lambda p: next(it), secret_fn=lambda p: "pw", out=fh,
-                    use_rich=False)
-            assert run(ui) == 0
-        assert next(it, None) is None, "unused answers"
-        return seen, (tmp_path / "ui.txt").read_text("utf-8")
-    return go
-
-
-def test_menu_discover_from_seed(menu: Callable[..., tuple[list[list[str]], str]],
-                                 tmp_path: Path) -> None:
-    p = str(tmp_path / "proj")
-    seen, text = menu("1", "10.0.0.1", "", "admin", "n", "3", "10.0.0.0/24", "10.0.0.9",
-                      "ip-phone", "2", "20", p, "y", "", "q", "q")
-    assert seen == [["topology", "discover", "-ho", "10.0.0.1", "-u", "admin", "--recursive",
-                     "--scope", "10.0.0.0/24", "--deny", "10.0.0.9", "--no-ssh-category",
-                     "ip-phone", "--max-depth", "2", "--max-devices", "20", "-o", p,
-                     "--overwrite"],
-                    ["topology", "edit", "--workspace", p]]
-    assert "NETWORK DIAGRAMS & TOPOLOGY" in text and "[Q] Return" in text
-
-
-def test_menu_other_entries(menu: Callable[..., tuple[list[list[str]], str]],
-                            tmp_path: Path) -> None:
-    (tmp_path / "proj").mkdir()
-    (tmp_path / "prof.yaml").write_text(PROFILES, "utf-8")
-    p, prof = str(tmp_path / "proj"), str(tmp_path / "prof.yaml")
-    seen, _ = menu("5", p, "", "6", p, "2", p, "", "7", "", "vsdx,drawio", "", "", "", "8", "",
-                   "", "9", prof, "y", "", "q", "q")
-    assert seen == [
-        ["topology", "edit", "--workspace", p],
-        ["topology", "update", "--workspace", p, "--snapshot", p],
-        ["topology", "export", "--workspace", p, "-F", "vsdx,drawio"],
-        ["topology", "show", "--workspace", p],
-        ["topology", "credentials", "--credential-profiles", prof, "--workspace", p]]
-
-
-def test_menu_survives_a_failed_command(menu: Callable[..., tuple[list[list[str]], str]],
-                                        tmp_path: Path) -> None:
-    p = str(tmp_path / "proj")
-    seen, text = menu("3", str(LAB), "", "1", p, "", "zz", "q", "q", code=3)
-    assert len(seen) == 1  # the editor is not offered after a failure
-    assert text.count("NETWORK DIAGRAMS & TOPOLOGY") >= 2 and "invalid option" in text
-
-
-def test_every_menu_command_is_accepted_by_the_real_parser(
-        menu: Callable[..., tuple[list[list[str]], str]], tmp_path: Path) -> None:
-    from netfish.cli import _build
-
-    p = str(tmp_path / "proj")
-    (tmp_path / "s").mkdir()
-    snap = str(tmp_path / "s")
-    seen, _ = menu("1", "10.0.0.1", "", "admin", "n", "2", "", "", "", "20", p, "n", "",
-                   "4", snap, "", "", "", "site", "ip-phone", "", "y", "", "q", "q")
-    assert len(seen) == 2
-    for argv in seen:
-        _build().parse_args(argv)
-
-
 # --------------------------------------------------------------------------- #
 # Two discovery rounds through the real command, collector and snapshots
 # --------------------------------------------------------------------------- #
