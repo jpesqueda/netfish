@@ -13,8 +13,7 @@ or compared: every line belongs to exactly one section.
 * Order is preserved where it has operational meaning (ACL entries, route-map
   sequences, prefix-list entries): those sections are compared as sequences;
   the others as sets of lines.
-* Secrets are masked with :func:`netfish.redaction.redact` before anything is
-  stored or compared; volatile header lines (``Building configuration``,
+* Secrets are masked with :func:`netfish.redaction.redact` in emitted differences; volatile header lines (``Building configuration``,
   ``! Last configuration change at ...``) are ignored.
 """
 

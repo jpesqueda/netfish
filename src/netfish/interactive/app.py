@@ -7,7 +7,7 @@ from .comparison import compare_snapshots
 from .parsers import parser_menu
 from .snapshots import create_snapshot
 from .topology import topology_menu
-from .ui import Back, Quit, UI
+from .ui import UI, Back, Quit
 
 MAIN_MENU = [("1", "Create Snapshot"), ("2", "Compare Snapshots"),
              ("3", "Network Diagrams & Topology"), ("4", "Parser Tools")]

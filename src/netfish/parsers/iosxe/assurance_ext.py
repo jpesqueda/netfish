@@ -90,13 +90,15 @@ class ShowEtherchannelDetail(BaseParser):
             cells = line.split()
             if table == "local" and port and len(cells) == 8 and interface_name(cells[0]) == port:
                 for field, value in zip(("flags", "state", "priority", "admin_key",
-                                         "oper_key", "port_number", "port_state"), cells[1:], strict=True):
+                                         "oper_key", "port_number", "port_state"),
+                                        cells[1:], strict=True):
                     cur["local_" + field] = value
                 continue
             if (table == "partner" and port and len(cells) == 9
                     and interface_name(cells[0]) == port and re.fullmatch(r"\d+s", cells[4])):
                 for field, value in zip(("flags", "priority", "device_id", "age", "admin_key",
-                                         "oper_key", "port_number", "port_state"), cells[1:], strict=True):
+                                         "oper_key", "port_number", "port_state"),
+                                        cells[1:], strict=True):
                     cur["partner_" + field] = int(value[:-1]) if field == "age" else value
                 continue
             if table == "members" and channel and len(cells) == 5 and cells[0].isdigit():

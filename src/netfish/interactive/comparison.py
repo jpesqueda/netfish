@@ -11,7 +11,7 @@ from typing import Any
 from ..reports import build_report, write_reports
 from ..snapshot import Snapshot, compare
 from .common import snapshot_path
-from .ui import Back, UI
+from .ui import UI, Back
 
 
 def _browse(ui: UI, change: str) -> None:

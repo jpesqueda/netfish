@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .common import run_cli, snapshot_path, source_args
-from .ui import Back, UI
+from .ui import UI, Back
 
 TITLE = "NETWORK DIAGRAMS & TOPOLOGY"
 

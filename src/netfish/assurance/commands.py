@@ -547,9 +547,10 @@ def compare_commands(pre: Snapshot, post: Snapshot, *, policy: CommandPolicy | N
         platform = pa.os or pb.os
         config_cmd = "show running-config"
         commands = set(pb.commands) | set(pa.commands)
-        if pb.backup is not None or pa.backup is not None or dev in pre.backups or dev in post.backups:
-            if platform.lower() in {"ios", "iosxe", "nxos", "eos"}:
-                commands.add(config_cmd)
+        if (pb.backup is not None or pa.backup is not None
+                or dev in pre.backups or dev in post.backups) and platform.lower() in {
+                    "ios", "iosxe", "nxos", "eos"}:
+            commands.add(config_cmd)
         for cmd in sorted(commands):
             cc = CommandComparison(device=dev, command=cmd, platform=platform)
             report.results.append(cc)

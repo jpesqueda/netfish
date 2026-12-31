@@ -101,8 +101,10 @@ def test_viewer_browser_category_filter_and_downloads(viewer, tmp_path):
             for cat in CATEGORIES:
                 pg.locator(f'input[data-f="categories"][value="{cat}"]').uncheck()
             rows = {"devices": len(t.nodes) - len(hidden),
-                    "physical": sum(not hidden.intersection(link.devices) for link in t.physical_links()),
-                    "logical": sum(not hidden.intersection(link.devices) for link in t.logical_links())}
+                    "physical": sum(not hidden.intersection(link.devices)
+                                    for link in t.physical_links()),
+                    "logical": sum(not hidden.intersection(link.devices)
+                                   for link in t.logical_links())}
             assert pg.locator("g.node").count() == rows["devices"]
             assert pg.locator("path.edge").count() == rows["physical"]
             for key, count in rows.items():

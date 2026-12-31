@@ -332,7 +332,8 @@ class Snapshot:
 
         known = set(list_features()) | {f for d in self.features.values() for f in d}
         out: dict[str, DeviceCapture] = {}
-        names = sorted(set(self.features) | set(self.commands) | set(self.errors) | set(self.backups))
+        names = sorted(set(self.features) | set(self.commands) | set(self.errors)
+                       | set(self.backups))
         for dev in names:
             rec = out[dev] = DeviceCapture(name=dev)
             errs = self.errors.get(dev, {})

@@ -5,7 +5,7 @@ from __future__ import annotations
 from ..assurance.activity import validate_change_id
 from ..cli_activity import read_command_file
 from .common import run_cli, source_args
-from .ui import Back, UI
+from .ui import UI, Back
 
 TITLE = "CREATE SNAPSHOT"
 

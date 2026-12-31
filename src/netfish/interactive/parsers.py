@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .common import run_cli, snapshot_path
-from .ui import Back, UI
+from .ui import UI, Back
 
 
 def parser_menu(ui: UI) -> None:

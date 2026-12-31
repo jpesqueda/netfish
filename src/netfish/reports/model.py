@@ -323,7 +323,9 @@ def _tree(pre: Snapshot | None, post: Snapshot, comp: ComparisonReport | None,
         for name in sorted({*(prec.commands if prec else {}), *(qrec.commands if qrec else {}),
                             *pre_cmds, *post_cmds}):
             before, after = pre_cmds.get(name), post_cmds.get(name)
-            if " ".join(name.lower().split()) in {"show running-config", "show configuration | display set"}:
+            if " ".join(name.lower().split()) in {
+                "show running-config", "show configuration | display set",
+            }:
                 before, after = None, None
             node: dict[str, Any] = {
                 "name": name,
