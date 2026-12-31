@@ -56,7 +56,7 @@
    aliases: [show interface status], cost: low, output: table}
 - {id: interfaces.switchport, command: show interfaces switchport, platforms: [ios, iosxe],
    aliases: [show interface switchport], cost: high, timeout: 300, output: blocks}
-- {id: interfaces.ip_brief, command: show ip interface brief, platforms: [ios, iosxe, eos],
+- {id: interfaces.ip_brief, command: show ip interface brief, platforms: [ios, iosxe, eos, nxos],
    aliases: [show ip int brief, show ip int br], cost: low, output: table}
 - {id: interfaces.trunk, command: show interfaces trunk, platforms: [ios, iosxe, eos],
    aliases: [show interface trunk], cost: low, output: table}
@@ -67,7 +67,7 @@
    timeout: 300, output: table}
 
 # --- layer 2 ---------------------------------------------------------------------------
-- {id: l2.vlan, command: show vlan brief, platforms: [ios, iosxe], cost: low, output: table}
+- {id: l2.vlan, command: show vlan brief, platforms: [ios, iosxe, nxos], cost: low, output: table}
 - {id: l2.stp_summary, command: show spanning-tree summary, platforms: [ios, iosxe, nxos],
    requires: [stp], cost: low, output: blocks}
 - {id: l2.stp_root, command: show spanning-tree root, platforms: [ios, iosxe, nxos],
@@ -88,8 +88,8 @@
    requires: [lacp], cost: low, output: blocks}
 
 # --- layer 3 ---------------------------------------------------------------------------
-- {id: l3.arp, command: show ip arp, platforms: [ios, iosxe, eos], cost: normal, output: table}
-- {id: l3.route, command: show ip route, platforms: [ios, iosxe, eos], cost: high,
+- {id: l3.arp, command: show ip arp, platforms: [ios, iosxe, eos, nxos], cost: normal, output: table}
+- {id: l3.route, command: show ip route, platforms: [ios, iosxe, eos, nxos], cost: high,
    timeout: 300, output: blocks}
 - {id: l3.route_summary, command: show ip route summary, platforms: [ios, iosxe], cost: low,
    output: table}
@@ -107,7 +107,7 @@
    cost: low, output: table}
 - {id: l3.vrrp, command: show vrrp brief, platforms: [ios, iosxe], requires: [vrrp],
    cost: low, output: table}
-- {id: l3.vrf, command: show vrf, platforms: [ios, iosxe], cost: low, output: table}
+- {id: l3.vrf, command: show vrf, platforms: [ios, iosxe, nxos], cost: low, output: table}
 
 # --- neighbor discovery ----------------------------------------------------------------
 - {id: neighbors.cdp, command: show cdp neighbors, platforms: [ios, iosxe, nxos], cost: low,
@@ -156,3 +156,30 @@
    asa], parsers: [], sensitive: true, cost: high, timeout: 600, output: text}
 - {id: config.running, command: show configuration | display set, platforms: [junos],
    parsers: [], sensitive: true, cost: high, timeout: 600, output: text}
+
+# --- Catalyst / Nexus assurance expansion ---
+- {id: system.clock_detail, command: show clock detail, platforms: [ios, iosxe, nxos], cost: low, output: blocks}
+- {id: l2.stp, command: show spanning-tree, platforms: [ios, iosxe, nxos], cost: normal, output: blocks}
+- {id: l2.stp_blocked, command: show spanning-tree blockedports, platforms: [ios, iosxe], cost: low, output: table}
+- {id: l2.etherchannel_detail, command: show etherchannel detail, platforms: [ios, iosxe], cost: normal, output: blocks}
+- {id: l2.lacp_counters, command: show lacp counters, platforms: [ios, iosxe], cost: low, output: table}
+- {id: l2.mac_dynamic, command: show mac address-table dynamic, platforms: [ios, iosxe, nxos], cost: high, output: blocks}
+- {id: l2.mac_static, command: show mac address-table static, platforms: [ios, iosxe, nxos], cost: normal, output: blocks}
+- {id: l2.vtp, command: show vtp status, platforms: [ios, iosxe], cost: low, output: blocks}
+- {id: l3.ospf_database, command: show ip ospf database, platforms: [ios, iosxe], cost: normal, output: blocks}
+- {id: l3.hsrp_detail, command: show standby, platforms: [ios, iosxe], cost: normal, output: blocks}
+- {id: hardware.redundancy_states, command: show redundancy states, platforms: [ios, iosxe], cost: low, output: blocks}
+- {id: dc.vpc, command: show vpc, platforms: [nxos], cost: low, output: blocks}
+- {id: dc.vpc_brief, command: show vpc brief, platforms: [nxos], cost: low, output: blocks}
+- {id: dc.port_channel, command: show port-channel summary, platforms: [nxos], cost: normal, output: blocks}
+- {id: dc.nve_peers, command: show nve peers, platforms: [nxos], cost: normal, output: table}
+- {id: dc.nve_vni, command: show nve vni, platforms: [nxos], cost: normal, output: table}
+- {id: dc.fex, command: show fex, platforms: [nxos], cost: low, output: table}
+- {id: dc.interface_status, command: show interface status, platforms: [nxos], cost: normal, output: table}
+- {id: dc.interface_brief, command: show interface brief, platforms: [nxos], cost: normal, output: table}
+- {id: dc.vlan, command: show vlan, platforms: [nxos], cost: normal, output: table}
+- {id: dc.bgp, command: show bgp vrf all all summary, platforms: [nxos], cost: normal, output: blocks}
+- {id: dc.ospf_neighbors, command: show ip ospf neighbors, platforms: [nxos], cost: normal, output: table}
+- {id: sec.acl, command: show access-lists, platforms: [ios, iosxe, nxos], cost: normal, output: blocks}
+- {id: sec.ip_acl, command: show ip access-lists, platforms: [ios, iosxe, nxos], cost: normal, output: blocks}
+- {id: sec.device_tracking_policies, command: show device-tracking policies, platforms: [iosxe], cost: low, output: blocks}
