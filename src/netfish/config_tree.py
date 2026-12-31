@@ -23,11 +23,12 @@ from __future__ import annotations
 import difflib
 import fnmatch
 import re
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-ORDERED_KINDS = frozenset({"acl", "route-map", "prefix-list"})
+ORDERED_KINDS = frozenset({"acl", "route-map", "prefix-list", "other"})
 VOLATILE = ("Building configuration*", "Current configuration :*",
             "! Last configuration change at*", "! NVRAM config last updated at*",
             "! No configuration change since last restart*", "!Time:*",
@@ -92,6 +93,7 @@ def parse_config(text: str, *, redact_secrets: bool = True) -> dict[str, Section
     body = redact(text) if redact_secrets else text
     sections: dict[str, Section] = {}
     current: Section | None = None
+    parents: list[tuple[int, str]] = []
     for raw in body.replace("\r", "").splitlines():
         line = raw.rstrip()
         stripped = line.strip()
@@ -100,18 +102,25 @@ def parse_config(text: str, *, redact_secrets: bool = True) -> dict[str, Section
         if stripped == "!":
             if not line[:1].isspace():
                 current = None  # a top-level "!" closes the block
+                parents.clear()
             continue
         if any(fnmatch.fnmatchcase(line.strip(), p) for p in VOLATILE):
             continue
         indented = line[:1].isspace()
         if indented and current is not None:
-            current.lines.append(" ".join(line.split()) if current.kind != "other"
-                                 else line.strip())
+            depth = len(line.expandtabs(8)) - len(line.expandtabs(8).lstrip())
+            while parents and parents[-1][0] >= depth:
+                parents.pop()
+            # Keep ancestry, so moving a neighbor between address families
+            # cannot be mistaken for reordering independent lines.
+            current.lines.append(" > ".join([*(x[1] for x in parents), stripped]))
+            parents.append((depth, stripped))
             continue
         if indented:  # orphan indented line: keep it in the global section
             sections.setdefault("global", Section("global", "global")).lines.append(
                 line.strip())
             continue
+        parents.clear()
         head = line.strip()
         grp = _flat_group(head)
         if grp is not None:
@@ -125,12 +134,12 @@ def parse_config(text: str, *, redact_secrets: bool = True) -> dict[str, Section
             sec = sections.setdefault(name, Section(name, "route-map"))
             sec.lines.append(head)
             current = sec
+            parents.append((0, head))
             continue
         kind = _kind(head)
         if kind == "other":
             # a block only when indented lines follow; decided lazily
-            sec = Section(head, "other")
-            sections[head] = sec
+            sec = sections.setdefault(head, Section(head, "other"))
             current = sec
             continue
         sec = sections.setdefault(head, Section(head, kind))
@@ -166,7 +175,10 @@ class SectionDiff:
 def compare_config(before: str, after: str, *, ignore: Iterable[str] = ()
                    ) -> list[SectionDiff]:
     """Section-level differences between two configurations (secrets masked)."""
-    a, b = parse_config(before), parse_config(after)
+    from .redaction import redact
+
+    # Compare original values privately; mask only emitted differences.
+    a, b = parse_config(before, redact_secrets=False), parse_config(after, redact_secrets=False)
     pats = tuple(ignore)
 
     def keep(lines: list[str]) -> list[str]:
@@ -196,10 +208,17 @@ def compare_config(before: str, after: str, *, ignore: Iterable[str] = ()
             d.reordered = sorted(la) == sorted(lb)
             diffs.append(d)
         else:
-            rem = [ln for ln in la if ln not in set(lb)]
-            add = [ln for ln in lb if ln not in set(la)]
+            rem = list((Counter(la) - Counter(lb)).elements())
+            add = list((Counter(lb) - Counter(la)).elements())
             if rem or add:
                 diffs.append(SectionDiff(key, sa.kind, "modified", removed=rem, added=add))
+    for d in diffs:
+        d.key = redact(d.key)
+        # A nested line is redacted component-wise to catch anchored key rules.
+        def mask(line: str) -> str:
+            return " > ".join(redact(" " + part).strip() for part in line.split(" > "))
+        d.removed = [mask(ln) for ln in d.removed]
+        d.added = [mask(ln) for ln in d.added]
     return diffs
 
 

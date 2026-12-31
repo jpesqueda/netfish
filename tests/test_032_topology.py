@@ -590,26 +590,3 @@ def test_recursive_discovery_respects_scope(tmp_path: Path, monkeypatch: pytest.
     assert len(paths_out) == 2 and ns.cmd == "diagram"
 
 
-def test_interactive_diagram_and_assurance_menus(tmp_path: Path,
-                                                 monkeypatch: pytest.MonkeyPatch) -> None:
-    from netfish.interactive.app import run
-    from netfish.interactive.ui import UI
-
-    seen: list[list[str]] = []
-    monkeypatch.setattr("netfish.cli.main", lambda argv: seen.append(list(argv)) or 0)
-    snap = tmp_path / "snap"
-    snap.mkdir()
-    answers = iter([
-        "10", "4", str(snap), "", "", "hierarchical", "role", "", "", "n", "", "q",
-        "11", "5", "2", str(snap), "", "", "b",
-        "8", "7", "iosxe,nxos", "", "", "b",
-        "q"])
-    with open(tmp_path / "out.txt", "w") as fh:
-        ui = UI(input_fn=lambda prompt: next(answers), secret_fn=lambda p: "pw", out=fh,
-                use_rich=False)
-        assert run(ui) == 0
-    assert ["diagram", "--snapshot", str(snap), "-F", "html,vsdx,drawio,json", "--view",
-            "both", "--layout", "hierarchical", "--group-by", "role"] in seen
-    assert ["topology", "validate", "--snapshot", str(snap), "--only", "redundancy", "-F",
-            "json"] in seen
-    assert ["parser", "matrix", "--os", "iosxe,nxos"] in seen

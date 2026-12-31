@@ -120,6 +120,10 @@ def _file_record(path: Path | str | None, *, content: bool = True) -> dict[str, 
 # Parser
 # --------------------------------------------------------------------------- #
 def add_parsers(sub: Any) -> None:
+    snapshot = sub.add_parser("snapshot", help="Create a labeled standalone snapshot")
+    _collection_args(snapshot)
+    snapshot.add_argument("--label", default="timestamp",
+                          help="PRE, POST, GOLDEN or custom label (default: timestamp)")
     for phase in ("pre", "post"):
         p = sub.add_parser(
             phase, help=f"Take the {phase.upper()} snapshot of a change activity",
@@ -878,6 +882,23 @@ def _collect(args: argparse.Namespace) -> int:
     from .snapshot import Snapshot, take_snapshot
 
     phase = args.cmd
+    standalone = phase == "snapshot"
+    if standalone:
+        from .assurance.activity import validate_change_id
+
+        label = validate_change_id(args.label)
+        if args.resume or args.retry_failed or args.profile:
+            raise TestbedError("snapshot uses labels, not --profile, --resume or --retry-failed")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+        folder_label = "snapshot" if label.lower() == "timestamp" else label
+        if label.lower() == "timestamp":
+            label = stamp
+        if args.change:
+            validate_change_id(args.change)
+        root = Path(args.output) / args.change if args.change else Path(args.output)
+        target = root / "snapshots" / f"{folder_label}_{stamp}"
+    else:
+        label = phase
     activity = _activity(args.output, args.change)
     reuse_pre: Path | None = None
     if phase == "post" and args.pre and not (args.host or args.host_file or args.testbed) \
@@ -940,7 +961,7 @@ def _collect(args: argparse.Namespace) -> int:
             return int(base.exit_code())
         args.devices = [d for d in (args.devices or retry_only) if d in retry_only]
         args.overwrite = True
-    else:
+    elif not standalone:
         try:
             target = activity.new_snapshot_target(phase, overwrite=args.overwrite or args.resume,
                                                   timestamp=args.timestamp)
@@ -951,7 +972,8 @@ def _collect(args: argparse.Namespace) -> int:
             args.overwrite = True
         except SnapshotError as exc:
             raise TestbedError(str(exc)) from exc
-    ckpt = CheckpointStore(activity.root / ".checkpoints" / phase)
+    run_name = target.name if standalone else phase
+    ckpt = CheckpointStore(activity.root / ".checkpoints" / run_name)
     resumed: dict[str, dict[str, Any]] = {}
     if args.resume:
         resumed = {n: d for n, d in ckpt.load().items() if completed(d)}
@@ -980,13 +1002,14 @@ def _collect(args: argparse.Namespace) -> int:
                            else None)
     devices = [d for d in all_devices if d.name not in resumed]
 
-    _banner(f"NETFISH {phase.upper()} SNAPSHOT")
+    _banner("NETFISH CREATE SNAPSHOT" if standalone else f"NETFISH {phase.upper()} SNAPSHOT")
     all_features = list(dict.fromkeys([*features, *(profile.features if profile else [])]))
     plats = sorted({d.os for d in all_devices if d.os not in ("", "unknown")})
     n_commands = len(set(commands) | {c.command for p in plats for c in
                                       (profile.commands_for(p) if profile else [])})
     do_backup = bool(args.backup or (profile and profile.backup))
-    _kv([("Change ID", args.change or "-"), ("Profile", profile.name if profile else "-"),
+    _kv(([("Label", label), ("Change ID", args.change or "-")] if standalone else
+         [("Change ID", args.change or "-"), ("Profile", profile.name if profile else "-")]) + [
          ("Devices", len(all_devices)), ("Features", ", ".join(all_features) or "-"),
          ("Commands", f"{n_commands} requested" + (f" ({', '.join(plats)})" if plats else "")),
          ("Configuration backup", "yes" if do_backup else "no"),
@@ -995,7 +1018,7 @@ def _collect(args: argparse.Namespace) -> int:
         _print_plans(all_devices, features, commands, profile, do_backup)
         return int(ExitCode.OK)
 
-    log_path = activity.logs / f"{phase}.log"
+    log_path = activity.logs / f"{run_name}.log"
     started = time.monotonic()
     convergence: list[tuple[str, str]] = []
     tracker = ProgressTracker()
@@ -1003,7 +1026,9 @@ def _collect(args: argparse.Namespace) -> int:
 
     def collect() -> Any:
         draw = not args.no_progress and RichProgress.available()
-        ctx = RichProgress(tracker, title=f"NETFISH - {phase.upper()} ACTIVITY SNAPSHOT",
+        title = "NETFISH - CREATE SNAPSHOT" if standalone else (
+            f"NETFISH - {phase.upper()} ACTIVITY SNAPSHOT")
+        ctx = RichProgress(tracker, title=title,
                            info=[("Profile", profile.name if profile else "-"),
                                  ("Devices", len(devices)), ("Workers", args.workers)]
                            ) if draw else _null()
@@ -1013,7 +1038,7 @@ def _collect(args: argparse.Namespace) -> int:
                 tracker.event("discovered")
             snap = take_snapshot(
                 devices, features=features, commands=commands, workers=args.workers,
-                change_id=args.change, label=phase, retries=args.retries, profile=profile,
+                change_id=args.change, label=label, retries=args.retries, profile=profile,
                 backup=backup, command_timeout=args.timeout,
                 backup_timeout=args.backup_timeout, progress=tracker,
                 command_timeouts=_command_timeouts(args),
@@ -1068,7 +1093,7 @@ def _collect(args: argparse.Namespace) -> int:
          ("Snapshot", path), ("Log", log_path), *convergence,
          ("Execution time", _hms(time.monotonic() - started))])
     failed_now, _auth = _failed_devices(snap, False)
-    if failed_now:
+    if failed_now and not standalone:
         print(f"\n  Retry the failed/incomplete devices with: netfish {phase} ... "
               f"--retry-failed {path}")
     code = snap.exit_code()
@@ -1199,7 +1224,8 @@ def _write_report(post_dir: Path, pre_dir: Path | None, activity: Any, formats: 
     validation = _find_validation(validation_path, activity, post.snapshot_id)
     report = build_report(post, pre=pre, comparison=comparison, validation=validation,
                           post_path=post_dir, pre_path=pre_dir, title=title,
-                          redaction=redaction)  # type: ignore[arg-type]
+                          redaction=redaction,  # type: ignore[arg-type]
+                          include_legacy_views=("json" in formats or pre is None))
     dest = dest or (activity.root / "Reports" if activity is not None else Path("."))
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     files = write_reports(report, dest, formats, stem=f"report_{stamp}")

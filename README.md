@@ -152,9 +152,16 @@ netfish topology export --workspace HQ -F vsdx,drawio,xlsx
 - **Health** ([docs/health-check.md](docs/health-check.md)): `netfish health` live or
   `--snapshot`, with a transparent score; missing data is never a pass.
 - **Interactive mode** ([docs/interactive-mode.md](docs/interactive-mode.md)): run `netfish`
-  (or `nf`) on a terminal for menus that drive the same commands.
-- **HTML report v2** ([docs/html-reports.md](docs/html-reports.md)): activity tree, filters,
-  search, side-by-side diffs, dark mode, still one offline file.
+  (or `nf`) on a terminal for four focused workflows: Create Snapshot, Compare
+  Snapshots, Network Diagrams & Topology and Parser Tools. Standalone captures
+  use `netfish snapshot --label PRE|POST|GOLDEN|CUSTOM` with optional `--change CHG123`
+  (stored as metadata and under `CHG123/snapshots/`); existing CLI commands
+  remain available for automated scripts.
+- **HTML report V3**: enterprise PRE/POST workspace with Overview, Devices, Command Matrix,
+  Findings and Comparison; paginated tables, search and offline Excel export. RAW and
+  parsed values remain evidence; normal IOS LACP packet increments and EtherChannel
+  age ticks are not counted as changes. Error increments, resets and state changes
+  remain visible. POST-only reports retain the legacy view.
 - **Reliability**: validation coverage with reason codes, strict PRE/POST compatibility
   (`--force --force-reason`), manifest validation and optional HMAC signatures,
   finer CLI error classes, more secrets masked and `report --sanitize`
@@ -550,3 +557,7 @@ python -m build
 ```
 
 Licensed under the Apache License 2.0. Netfish collects no telemetry.
+
+### Configuration assurance and Arista EOS (0.3.4)
+
+See the [configuration and EOS pilot guide](docs/configuration-assurance-0.3.4.md) for PRE/POST backups, section-level drift, and spine-leaf diagrams.

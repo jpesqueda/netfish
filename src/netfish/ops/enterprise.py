@@ -91,7 +91,7 @@ class InterfaceCounters(Feature):
 class InterfaceStatus(Feature):
     name = "interface_status"
     category = "interfaces"
-    commands = _on("show interfaces status")
+    commands = _on("show interfaces status", platforms=(*CISCO, "eos"))
     fields = ("name", "status", "vlan", "duplex", "speed", "type")
 
     def build(self, parsed: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -220,8 +220,8 @@ class Cdp(Feature):
 class Lldp(Feature):
     name = "lldp"
     category = "neighbors"
-    commands = _on("show lldp neighbors detail")
-    diff_exclude = ("*.time_remaining", "*.system_description")
+    commands = _on("show lldp neighbors detail", platforms=(*CISCO, "eos"))
+    diff_exclude = ("*.time_remaining", "*.age", "*.system_description")
     fields = ("local_interface", "chassis_id", "port_id", "port_description", "system_name",
               "system_capabilities", "enabled_capabilities", "management_addresses",
               "vlan_id")

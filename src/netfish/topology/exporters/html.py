@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Offline interactive topology viewer + topology/assurance report (0.3.2).
 
 One self-contained HTML file: no CDN, no external fonts, scripts or images. The

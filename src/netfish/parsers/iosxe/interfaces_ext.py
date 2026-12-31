@@ -355,7 +355,7 @@ class ShowInterfacesTrunk(BaseParser):
 # show interfaces counters errors (IOS / IOS-XE / EOS)
 # --------------------------------------------------------------------------- #
 class ShowInterfacesCountersErrors(BaseParser):
-    os = ("iosxe", "ios", "eos")
+    os = ("iosxe", "ios")
     commands = ("show interfaces counters errors", "show interface counters errors")
     raise_on_empty = False
 

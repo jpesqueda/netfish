@@ -741,7 +741,7 @@ def _snap_line(label: str, info: Mapping[str, Any] | None) -> str:
             f"<br>{_e(info.get('snapshot_id'))}</td></tr>")
 
 
-def render_html(report: Mapping[str, Any]) -> str:
+def render_legacy_html(report: Mapping[str, Any]) -> str:
     snaps = report.get("snapshots") or {}
     comp = report.get("comparison")
     val = report.get("validation")
@@ -860,3 +860,10 @@ def render_html(report: Mapping[str, Any]) -> str:
     parts.append(f"<script>{_JS}</script>")
     parts.append("</body></html>")
     return "\n".join(parts)
+
+def render_html(report: Mapping[str, Any]) -> str:
+    """Use the paginated enterprise workspace for snapshot comparisons."""
+    if (report.get("snapshots") or {}).get("pre") and report.get("comparison") is not None:
+        from .enterprise import render_enterprise_html
+        return render_enterprise_html(report)
+    return render_legacy_html(report)

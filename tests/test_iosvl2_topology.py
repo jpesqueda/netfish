@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Regression tests with synthetic IOSvL2 output and neutral hostnames."""
 from netfish.discovery.identity import build_identity
 from netfish.ops.platform import Platform

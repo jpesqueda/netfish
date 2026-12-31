@@ -332,7 +332,7 @@ class Snapshot:
 
         known = set(list_features()) | {f for d in self.features.values() for f in d}
         out: dict[str, DeviceCapture] = {}
-        names = sorted(set(self.features) | set(self.commands) | set(self.errors))
+        names = sorted(set(self.features) | set(self.commands) | set(self.errors) | set(self.backups))
         for dev in names:
             rec = out[dev] = DeviceCapture(name=dev)
             errs = self.errors.get(dev, {})
@@ -340,6 +340,8 @@ class Snapshot:
                 rec.connect_status = _status_from_message(errs["connect"], "connect")
                 rec.error = errs["connect"]
                 continue
+            if dev in self.backups:
+                rec.backup = ItemCapture()
             for feat in self.features.get(dev, {}):
                 partial = {k.split(":", 1)[1]: v for k, v in errs.items()
                            if k.startswith(f"{feat}:")}
@@ -1718,20 +1720,36 @@ def compare(
         if pb.backup is not None or pa.backup is not None:
             if pb.backup is not None and pa.backup is not None and pb.backup.ok \
                     and pa.backup.ok:
-                report.config_diffs[dev] = text_diff(
-                    b.backups.get(dev, ""), a.backups.get(dev, ""), ignore=CONFIG_VOLATILE)
+                from .config_tree import compare_config
+                from .redaction import redact
+
+                left, right = b.backups.get(dev, ""), a.backups.get(dev, "")
+                legacy = text_diff(left, right, ignore=CONFIG_VOLATILE)
+                report.config_diffs[dev] = DiffResult([
+                    Change(d.kind, d.path,
+                           redact(d.before) if isinstance(d.before, str) else d.before,
+                           redact(d.after) if isinstance(d.after, str) else d.after)
+                    for d in legacy
+                ]) if compare_config(left, right) else DiffResult()
             else:
                 report.issues.extend(_side_issues(dev, "backup", "running-config",
                                                   pb.backup, pa.backup))
         evidence = set(b.evidence_only) | set(a.evidence_only)
         for cmd in sorted(set(pb.commands) | set(pa.commands)):
-            if cmd in evidence:
-                continue  # saved as evidence, never diffed
+            if cmd in evidence or " ".join(cmd.lower().split()) == "show running-config":
+                continue  # sensitive configuration is compared by the config engine
             ib, ia = pb.commands.get(cmd), pa.commands.get(cmd)
             if ib is not None and ia is not None and ib.ok and ia.ok:
+                from .rawnorm import normalize_raw_pair
+
+                command_policy = getattr(assurance_policy, "commands", None)
+                rules = {k.lower(): v for k, v in (getattr(command_policy, "raw_rules", {})
+                         or {}).items()}.get(cmd.lower(), [])
+                left, right, _ = normalize_raw_pair(
+                    b.commands.get(dev, {}).get(cmd, ""), a.commands.get(dev, {}).get(cmd, ""),
+                    command=cmd, platform=pa.os or pb.os, rules=rules)
                 report.command_diffs.setdefault(dev, {})[cmd] = text_diff(
-                    b.commands.get(dev, {}).get(cmd, ""),
-                    a.commands.get(dev, {}).get(cmd, ""), ignore=ignore_lines)
+                    left, right, ignore=ignore_lines)
             else:
                 report.issues.extend(_side_issues(dev, "command", cmd, ib, ia))
     if report.compared == 0 and not report.issues:
@@ -1748,4 +1766,14 @@ def compare(
 
         report.command_assurance = compare_commands(
             b, a, policy=getattr(assurance_policy, "commands", None))
+        # Verified structured results know which fields are telemetry; do not count
+        # a normal counter increment again as a raw text change. Raw evidence remains
+        # in the snapshots. Do not suppress partially parsed or unverified diffs.
+        for result in report.command_assurance.results:
+            if (result.method == "STRUCTURED" and result.validation_status == "VERIFIED"
+                    and result.status.value == "PASS"
+                    and (result.counts["dynamic"] or result.counts["counter_changes"])
+                    and result.command in
+                    report.command_diffs.get(result.device, {})):
+                report.command_diffs[result.device][result.command] = DiffResult()
     return report

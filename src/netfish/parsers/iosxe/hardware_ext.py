@@ -20,7 +20,7 @@ from .._util import SEPARATOR, header_positions, state_ok, to_float, to_int, uni
 
 
 class ShowInventory(BaseParser):
-    os = ("iosxe", "ios")
+    os = ("iosxe", "ios", "nxos")
     commands = ("show inventory",)
 
     _NAME = re.compile(r'^NAME:\s*"(?P<name>[^"]*)"\s*,\s*DESCR:\s*"(?P<descr>[^"]*)"')
